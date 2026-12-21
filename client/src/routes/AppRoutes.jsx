@@ -1,0 +1,19 @@
+import { Routes, Route } from 'react-router-dom';
+import MainLayout from '../layouts/MainLayout';
+import LandingPage from '../pages/LandingPage';
+import LoginPage from '../pages/LoginPage';
+import SignupPage from '../pages/SignupPage';
+import MatchDemoPage from '../pages/MatchDemoPage';
+
+export default function AppRoutes() {
+  return (
+    <MainLayout>
+      <Routes>
+        <Route path="/" element={<LandingPage />} />
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="/signup" element={<SignupPage />} />
+        <Route path="/match/demo" element={<MatchDemoPage />} />
+      </Routes>
+    </MainLayout>
+  );
+}
