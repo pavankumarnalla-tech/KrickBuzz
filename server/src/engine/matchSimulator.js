@@ -12,6 +12,7 @@ import {
   getLatestSeq,
   updateMatchStatus,
 } from '../services/ball.service.js';
+import { broadcastBall } from '../ws/wsServer.js';
 
 const DEMO_MATCH_ID = 'demo';
 const DEFAULT_INTERVAL_MS = 3000;
@@ -49,6 +50,7 @@ export async function tickDemoSimulator() {
     }
 
     state = applyBallToState(state, savedBall);
+    broadcastBall(savedBall);
     return { ball: savedBall, state: getSimulatorState() };
   } catch (err) {
     console.error('[MatchSimulator] Error during delivery tick:', err.message);

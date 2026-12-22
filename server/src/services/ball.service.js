@@ -21,9 +21,25 @@ export async function updateMatchStatus(matchId, status) {
   });
 }
 
+export async function getMatchById(matchId) {
+  return prisma.match.findUnique({
+    where: { id: matchId },
+  });
+}
+
 export async function getBallsForMatch(matchId) {
   return prisma.ball.findMany({
     where: { matchId },
+    orderBy: { seq: 'asc' },
+  });
+}
+
+export async function getBallsForMatchSince(matchId, sinceSeq = 0) {
+  return prisma.ball.findMany({
+    where: {
+      matchId,
+      seq: { gt: sinceSeq },
+    },
     orderBy: { seq: 'asc' },
   });
 }
