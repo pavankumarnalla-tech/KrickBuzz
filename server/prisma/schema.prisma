@@ -18,11 +18,17 @@ datasource db {
 // Migrations will be executed once Supabase credentials are configured.
 // -----------------------------------------------------------------------------
 
+enum Role {
+  USER
+  ADMIN
+}
+
 model User {
   id           String        @id @default(uuid())
+  name         String
   email        String        @unique
-  username     String        @unique
-  role         String        @default("USER")
+  passwordHash String
+  role         Role          @default(USER)
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
   predictions  Prediction[]
@@ -44,25 +50,38 @@ model Match {
 }
 
 model Ball {
-  id          String   @id @default(uuid())
-  matchId     String
-  over        Int
-  ballNumber  Int
-  runs        Int      @default(0)
-  isWicket    Boolean  @default(false)
-  createdAt   DateTime @default(now())
-  match       Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  id         String   @id @default(uuid())
+  matchId    String
+  innings    Int      @default(1)
+  seq        Int
+  over       Int
+  ballNumber Int
+  runs       Int      @default(0)
+  isWicket   Boolean  @default(false)
+  isLegal    Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  match      Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@unique([matchId, seq])
+  @@index([matchId])
 }
 
 model Prediction {
-  id          String   @id @default(uuid())
-  matchId     String
-  userId      String
-  predictedTo String
-  points      Int      @default(0)
-  createdAt   DateTime @default(now())
-  match       Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
-  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id        String   @id @default(uuid())
+  matchId   String
+  userId    String
+  innings   Int
+  over      Int
+  bucket    String
+  points    Int      @default(0)
+  isScored  Boolean  @default(false)
+  createdAt DateTime @default(now())
+  match     Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([matchId, userId, innings, over])
+  @@index([matchId])
+  @@index([userId])
 }
 
 model ChatMessage {
@@ -73,6 +92,8 @@ model ChatMessage {
   createdAt DateTime @default(now())
   match     Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([matchId, createdAt])
 }
 
 model Commentary {
@@ -83,4 +104,6 @@ model Commentary {
   isAi      Boolean  @default(false)
   createdAt DateTime @default(now())
   match     Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@index([matchId, createdAt])
 }

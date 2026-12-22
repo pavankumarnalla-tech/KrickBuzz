@@ -1,6 +1,21 @@
 import app from './app.js';
 import { env } from './config/env.js';
+import { prisma } from './config/prisma.js';
+import { startDemoSimulator, stopDemoSimulator } from './engine/matchSimulator.js';
 
-app.listen(env.port, () => {
+const server = app.listen(env.port, () => {
   console.log(`Krikbuzz Live server listening on http://localhost:${env.port} (${env.nodeEnv})`);
+  startDemoSimulator({ intervalMs: 3000 });
 });
+
+const shutdown = async (signal) => {
+  console.log(`Received ${signal}, shutting down gracefully...`);
+  stopDemoSimulator();
+  await prisma.$disconnect();
+  server.close(() => {
+    process.exit(0);
+  });
+};
+
+process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('SIGTERM', () => shutdown('SIGTERM'));

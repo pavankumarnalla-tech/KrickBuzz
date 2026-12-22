@@ -1,14 +1,15 @@
 import { Router } from 'express';
 import healthRoutes from './health.routes.js';
+import authRoutes from './auth.routes.js';
 
 const router = Router();
 
-// Phase 1 active endpoints
+// Active endpoints
 router.use('/health', healthRoutes);
+router.use('/auth', authRoutes);
 
 /**
  * Planned modular route mounts (to be implemented in subsequent phases):
- * - /api/auth
  * - /api/matches
  * - /api/matches/:id/predictions
  * - /api/matches/:id/leaderboard

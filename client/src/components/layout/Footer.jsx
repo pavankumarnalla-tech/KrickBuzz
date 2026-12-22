@@ -2,12 +2,16 @@ import { Link } from 'react-router-dom';
 import { Activity } from 'lucide-react';
 
 export default function Footer() {
+  const scrollToTop = () => {
+    window.scrollTo({ top: 0, left: 0, behavior: 'smooth' });
+  };
+
   return (
     <footer className="border-t border-zinc-800/80 bg-[#090d0b]">
       <div className="mx-auto max-w-6xl px-4 sm:px-6 py-10">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="max-w-sm">
-            <Link to="/" className="inline-flex items-center gap-2 text-white">
+            <Link to="/" onClick={scrollToTop} className="inline-flex items-center gap-2 text-white">
               <span className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-emerald-800 text-white border border-emerald-700/60">
                 <Activity className="h-3.5 w-3.5" aria-hidden="true" />
               </span>
@@ -22,7 +26,7 @@ export default function Footer() {
           </div>
 
           <nav aria-label="Footer navigation" className="flex flex-wrap items-center gap-6 text-xs text-zinc-400">
-            <Link to="/" className="hover:text-white transition-colors">
+            <Link to="/" onClick={scrollToTop} className="hover:text-white transition-colors">
               Home
             </Link>
             <Link to="/match/demo" className="hover:text-white transition-colors">
