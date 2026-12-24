@@ -1,0 +1,170 @@
+import { env } from '../config/env.js';
+import { prisma } from '../config/prisma.js';
+import { getMatchById } from './ball.service.js';
+import {
+  CRICKET_TOOL_DECLARATIONS,
+  executeCricketTool,
+} from './cricketTools.service.js';
+import { generateAiConversation } from './aiProvider.service.js';
+
+const createHttpError = (statusCode, message) => {
+  const err = new Error(message);
+  err.statusCode = statusCode;
+  return err;
+};
+
+function formatAskRecord(row) {
+  return {
+    id: row.id,
+    role: row.role === 'model' ? 'assistant' : 'user',
+    text: row.content,
+    createdAt: row.createdAt,
+  };
+}
+
+function getMaxMessages(maxTurnsOverride) {
+  const turns = maxTurnsOverride ?? env.askHistoryMaxTurns ?? 6;
+  return Math.max(1, turns) * 2;
+}
+
+export async function getAskHistory(matchId, userId, maxTurnsOverride) {
+  const match = await getMatchById(matchId);
+  if (!match) {
+    throw createHttpError(404, `Match "${matchId}" does not exist.`);
+  }
+
+  const maxMessages = getMaxMessages(maxTurnsOverride);
+  const rows = await prisma.askMessage.findMany({
+    where: { matchId, userId },
+    orderBy: { createdAt: 'desc' },
+    take: maxMessages,
+  });
+
+  return rows.reverse().map(formatAskRecord);
+}
+
+export async function clearAskHistory(matchId, userId) {
+  const match = await getMatchById(matchId);
+  if (!match) {
+    throw createHttpError(404, `Match "${matchId}" does not exist.`);
+  }
+
+  await prisma.askMessage.deleteMany({
+    where: { matchId, userId },
+  });
+
+  return { cleared: true };
+}
+
+function buildSystemInstruction(match, matchContext) {
+  const activeTitle = matchContext?.title || match.title;
+  const activeTeamA = matchContext?.teamA || match.teamA;
+  const activeTeamB = matchContext?.teamB || match.teamB;
+  const activeBattingTeam = matchContext?.battingTeam || null;
+
+  return [
+    'You are Krikbuzz Live AI — an intelligent, conversational cricket assistant.',
+    '',
+    'ACTIVE VIEWPORT CONTEXT:',
+    `- The user is currently viewing matchId="${match.id}": "${activeTitle}" (${activeTeamA} vs ${activeTeamB})${activeBattingTeam ? `, currently batting: ${activeBattingTeam}` : ''}.`,
+    '',
+    'CAPABILITIES & DATA SOURCES:',
+    '1. General Cricket Knowledge: Answer rules, tactics, formats, player roles, strategies, and general cricket questions naturally using your cricket knowledge.',
+    `2. Local Simulated Demo Match (matchId="${match.id}"): Whenever the user asks about the current batsman/striker, non-striker, bowler, live score, or "${activeTeamA}" / "${activeTeamB}" (including follow-ups like "Who is their current batsman?"), call get_demo_live_match_state or get_demo_team_roster to retrieve the actual persisted state. Clearly note that demo match players are fictional simulated players.`,
+    '3. Real Cricket Data (OpenCricket API - Free Starter Plan): When the user asks about real-world matches, teams, players, scorecards, or competition standings/leaderboards, dynamically call the OpenCricket tools.',
+    '4. Plan Boundaries: The current OpenCricket API key is on the Free Starter plan (historical data only). Real-time live scores (/v1/live), upcoming fixtures (/v1/fixtures), and ball-by-ball deliveries (/v1/matches/{id}/deliveries) require the Developer plan.',
+    '',
+    'STRICT ACCURACY RULES:',
+    '- Never fabricate live scores, playing XIs, player stats, or match results.',
+    '- Clearly distinguish fictional simulated demo players from real-world OpenCricket players.',
+    '- Always fetch fresh tool data for live match or external data questions rather than relying on stale numbers from earlier turns.',
+    '- Use conversation history naturally to resolve follow-up questions, team references, and pronouns.',
+  ].join('\n');
+}
+
+export async function askMatchQuestion(matchId, question, userId, options = {}) {
+  const match = await getMatchById(matchId);
+  if (!match) {
+    throw createHttpError(404, `Match "${matchId}" does not exist.`);
+  }
+
+  const maxMessages = getMaxMessages(options.maxTurns);
+  const recentRows = await prisma.askMessage.findMany({
+    where: { matchId, userId },
+    orderBy: { createdAt: 'desc' },
+    take: maxMessages,
+  });
+  const orderedHistory = recentRows.reverse();
+
+  const contents = [
+    ...orderedHistory.map((row) => ({
+      role: row.role === 'model' ? 'model' : 'user',
+      parts: [{ text: row.content }],
+    })),
+    {
+      role: 'user',
+      parts: [{ text: question }],
+    },
+  ];
+
+  try {
+    const { text: answer, toolsUsed, provider } = await generateAiConversation({
+      systemInstruction: buildSystemInstruction(match, options.matchContext),
+      contents,
+      tools: CRICKET_TOOL_DECLARATIONS,
+      toolExecutor: executeCricketTool,
+      temperature: 0.3,
+      maxOutputTokens: 500,
+    });
+
+    const tUser = new Date();
+    const tModel = new Date(tUser.getTime() + 1);
+
+    await prisma.askMessage.createMany({
+      data: [
+        {
+          matchId,
+          userId,
+          role: 'user',
+          content: question,
+          createdAt: tUser,
+        },
+        {
+          matchId,
+          userId,
+          role: 'model',
+          content: answer,
+          createdAt: tModel,
+        },
+      ],
+    });
+
+    const updatedHistory = await getAskHistory(matchId, userId, options.maxTurns);
+
+    return {
+      matchId,
+      answer,
+      provider,
+      toolsUsed,
+      grounded: true,
+      history: updatedHistory,
+    };
+  } catch (err) {
+    if (err?.statusCode === 429 || err?.code === 'AI_RATE_LIMITED') {
+      throw createHttpError(
+        429,
+        'AI assistant is temporarily busy (rate limit reached). Please wait a few seconds and try again.'
+      );
+    }
+    if (err?.statusCode === 504 || err?.code === 'AI_TIMEOUT') {
+      throw createHttpError(
+        504,
+        'AI assistant timed out while analyzing the match. Please try again.'
+      );
+    }
+    throw createHttpError(
+      503,
+      'AI assistant is temporarily unavailable. Please try again shortly.'
+    );
+  }
+}

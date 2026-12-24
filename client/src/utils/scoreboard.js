@@ -13,6 +13,7 @@ export function formatOvers(legalBalls, ballsPerOver = 6) {
 export function createInitialScoreboard(config = {}) {
   const merged = { ...DEFAULT_CONFIG, ...config };
   return {
+    cycleNumber: 1,
     innings: 1,
     runs: 0,
     wickets: 0,
@@ -46,10 +47,17 @@ export function applyBallToScoreboard(prevState, ball) {
 
   // Reset scoreboard if a new continuous demo cycle begins after COMPLETED
   if (state.status === 'COMPLETED' && ball.innings === 1) {
+    const nextCycle = (state.cycleNumber ?? 1) + 1;
     state = {
       ...createInitialScoreboard(config),
+      cycleNumber:
+        typeof ball.cycleNumber === 'number' && ball.cycleNumber > (state.cycleNumber ?? 1)
+          ? ball.cycleNumber
+          : nextCycle,
       lastSeq: state.lastSeq,
     };
+  } else if (typeof ball.cycleNumber === 'number' && ball.cycleNumber > (state.cycleNumber ?? 1)) {
+    state.cycleNumber = ball.cycleNumber;
   }
 
   state.runs += ball.runs;

@@ -10,8 +10,12 @@ import {
   ensureDemoMatch,
   getBallsForMatch,
   getLatestSeq,
+  getMatchById,
+  getPlayersForMatch,
   updateMatchStatus,
 } from '../services/ball.service.js';
+import { scoreCompletedOver } from '../services/prediction.service.js';
+import { generateAndBroadcastCommentary } from '../services/commentary.service.js';
 import { broadcastBall } from '../ws/wsServer.js';
 
 const DEMO_MATCH_ID = 'demo';
@@ -50,7 +54,25 @@ export async function tickDemoSimulator() {
     }
 
     state = applyBallToState(state, savedBall);
+
+    if (savedBall.isLegal && savedBall.ballNumber === state.config.ballsPerOver) {
+      try {
+        await scoreCompletedOver(
+          savedBall.matchId,
+          savedBall.cycleNumber ?? state.cycleNumber ?? 1,
+          savedBall.innings,
+          savedBall.over
+        );
+      } catch (scoreErr) {
+        console.error('[MatchSimulator] Error scoring over:', scoreErr.message);
+      }
+    }
+
     broadcastBall(savedBall);
+
+    // Fire-and-forget async AI commentary: never delays ball simulation or score broadcasts
+    void generateAndBroadcastCommentary(savedBall, state);
+
     return { ball: savedBall, state: getSimulatorState() };
   } catch (err) {
     console.error('[MatchSimulator] Error during delivery tick:', err.message);
@@ -76,11 +98,18 @@ export async function startDemoSimulator(options = {}) {
 
   startPromise = (async () => {
     try {
-      await ensureDemoMatch();
+      const match = await ensureDemoMatch();
       await updateMatchStatus(DEMO_MATCH_ID, 'LIVE');
 
-      const existingBalls = await getBallsForMatch(DEMO_MATCH_ID);
-      state = reconstructStateFromBalls(existingBalls, DEMO_MATCH_ID, options.config);
+      const [existingBalls, players] = await Promise.all([
+        getBallsForMatch(DEMO_MATCH_ID),
+        getPlayersForMatch(DEMO_MATCH_ID),
+      ]);
+      const rosters = {
+        teamAPlayers: players.filter((p) => p.teamName === match.teamA),
+        teamBPlayers: players.filter((p) => p.teamName === match.teamB),
+      };
+      state = reconstructStateFromBalls(existingBalls, DEMO_MATCH_ID, options.config, rosters);
 
       isRunning = true;
       intervalHandle = setInterval(() => {

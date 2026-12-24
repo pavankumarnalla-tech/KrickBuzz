@@ -1,0 +1,203 @@
+import { useState } from 'react';
+import { AlertCircle, CheckCircle2, Lock, TrendingUp } from 'lucide-react';
+import Button from '../ui/Button';
+
+const BUCKETS = [
+  { value: '0-5', label: '0–5 runs' },
+  { value: '6-10', label: '6–10 runs' },
+  { value: '11+', label: '11+ runs' },
+];
+
+export default function PredictionsPanel({
+  scoreboard,
+  balls,
+  predictions,
+  loading,
+  error,
+  onSubmit,
+}) {
+  const [selectedBucket, setSelectedBucket] = useState('6-10');
+  const [submitting, setSubmitting] = useState(false);
+  const [feedback, setFeedback] = useState({ type: '', message: '' });
+
+  const activeCycle = scoreboard?.cycleNumber ?? 1;
+  const currentOver = Math.floor((scoreboard?.legalBalls ?? 0) / 6);
+  const currentOverStarted = balls.some(
+    (b) =>
+      (b.cycleNumber ?? 1) === activeCycle &&
+      b.innings === scoreboard?.innings &&
+      b.over === currentOver
+  );
+  const targetOver = currentOverStarted ? currentOver + 1 : currentOver;
+  const maxOvers = scoreboard?.config?.maxOvers ?? 20;
+  const isLocked = scoreboard?.status === 'COMPLETED' || targetOver >= maxOvers;
+
+  const existingForTarget = predictions.find(
+    (p) =>
+      (p.cycleNumber ?? 1) === activeCycle &&
+      p.innings === scoreboard?.innings &&
+      p.over === targetOver
+  );
+
+  const handlePredict = async () => {
+    setFeedback({ type: '', message: '' });
+    setSubmitting(true);
+    try {
+      await onSubmit({
+        innings: scoreboard.innings,
+        over: targetOver,
+        bucket: selectedBucket,
+      });
+      setFeedback({
+        type: 'success',
+        message: `Prediction locked for Innings ${scoreboard.innings}, Over ${targetOver + 1}: ${selectedBucket} runs.`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        message:
+          err?.response?.data?.message ||
+          err?.message ||
+          'Failed to submit prediction.',
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="rounded-xl border border-zinc-800 bg-[#111614] overflow-hidden">
+      <div className="flex items-center justify-between border-b border-zinc-800/90 px-5 py-3.5">
+        <div className="flex items-center gap-2">
+          <TrendingUp className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+          <h2 className="text-sm sm:text-base font-semibold text-white">
+            Over Predictions
+          </h2>
+        </div>
+        <span className="text-xs text-zinc-400">10 pts exact • 3 pts adjacent</span>
+      </div>
+
+      <div className="p-5 space-y-4">
+        {isLocked ? (
+          <div className="flex items-center gap-2.5 rounded-lg border border-zinc-800 bg-[#0d1210] px-4 py-3 text-sm text-zinc-400">
+            <Lock className="h-4 w-4 shrink-0 text-zinc-500" aria-hidden="true" />
+            <span>Predictions are closed for this innings.</span>
+          </div>
+        ) : existingForTarget ? (
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-emerald-900/60 bg-emerald-950/30 px-4 py-3 text-sm">
+            <div className="flex items-center gap-2.5 text-emerald-300">
+              <Lock className="h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
+              <span>
+                Innings {scoreboard.innings} • Over {targetOver + 1} locked
+              </span>
+            </div>
+            <span className="rounded-md border border-emerald-700/60 bg-emerald-900/60 px-2.5 py-0.5 text-xs font-semibold text-emerald-200">
+              {existingForTarget.bucket} runs
+            </span>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            <p className="text-xs text-zinc-400">
+              Predict total runs (including extras) for{' '}
+              <strong className="text-zinc-200">
+                Innings {scoreboard?.innings}, Over {targetOver + 1}
+              </strong>
+              :
+            </p>
+            <div className="grid grid-cols-3 gap-2">
+              {BUCKETS.map((b) => {
+                const active = selectedBucket === b.value;
+                return (
+                  <button
+                    key={b.value}
+                    type="button"
+                    onClick={() => setSelectedBucket(b.value)}
+                    className={`rounded-lg border px-3 py-2 text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
+                      active
+                        ? 'border-emerald-600 bg-emerald-900/60 text-white'
+                        : 'border-zinc-800 bg-[#0d1210] text-zinc-300 hover:border-zinc-700'
+                    }`}
+                  >
+                    {b.label}
+                  </button>
+                );
+              })}
+            </div>
+            <Button
+              variant="primary"
+              size="sm"
+              className="w-full"
+              disabled={submitting}
+              onClick={handlePredict}
+            >
+              {submitting
+                ? 'Submitting...'
+                : `Lock Prediction (${selectedBucket})`}
+            </Button>
+          </div>
+        )}
+
+        {feedback.message && (
+          <div
+            role={feedback.type === 'error' ? 'alert' : 'status'}
+            className={`flex items-start gap-2 rounded-lg border p-3 text-xs ${
+              feedback.type === 'error'
+                ? 'border-red-900/60 bg-red-950/30 text-red-300'
+                : 'border-emerald-900/60 bg-emerald-950/30 text-emerald-300'
+            }`}
+          >
+            {feedback.type === 'error' ? (
+              <AlertCircle className="h-4 w-4 shrink-0 text-red-400" aria-hidden="true" />
+            ) : (
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
+            )}
+            <span>{feedback.message}</span>
+          </div>
+        )}
+
+        {error && (
+          <p className="text-xs text-red-400">{error}</p>
+        )}
+
+        <div className="border-t border-zinc-800/80 pt-3">
+          <p className="text-xs font-medium text-zinc-400 mb-2">
+            Your Predictions ({predictions.length})
+          </p>
+          {loading ? (
+            <p className="text-xs text-zinc-500">Loading your predictions...</p>
+          ) : predictions.length === 0 ? (
+            <p className="text-xs text-zinc-500">
+              No predictions submitted for this match yet.
+            </p>
+          ) : (
+            <ul className="space-y-1.5 max-h-44 overflow-y-auto">
+              {[...predictions]
+                .sort((a, b) => b.innings - a.innings || b.over - a.over)
+                .map((p) => (
+                  <li
+                    key={p.id}
+                    className="flex items-center justify-between rounded-md border border-zinc-800/70 bg-[#0d1210] px-3 py-2 text-xs"
+                  >
+                    <span className="text-zinc-300 tabular-nums">
+                      Inn {p.innings} • Over {p.over + 1} ({p.bucket})
+                    </span>
+                    <span
+                      className={`font-semibold tabular-nums ${
+                        p.isScored
+                          ? p.points > 0
+                            ? 'text-emerald-400'
+                            : 'text-zinc-500'
+                          : 'text-amber-300'
+                      }`}
+                    >
+                      {p.isScored ? `${p.points} pts` : 'Pending'}
+                    </span>
+                  </li>
+                ))}
+            </ul>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

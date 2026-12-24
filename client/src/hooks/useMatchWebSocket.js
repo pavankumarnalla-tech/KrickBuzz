@@ -9,18 +9,41 @@ function resolveWsBaseUrl() {
   return origin.replace(/^http/, 'ws');
 }
 
-export function useMatchWebSocket({ matchId, initialSeq = 0, enabled = true, onBall }) {
+export function useMatchWebSocket({
+  matchId,
+  initialSeq = 0,
+  enabled = true,
+  onBall,
+  onChat,
+  onCommentary,
+  onReconnect,
+}) {
   const [connectionStatus, setConnectionStatus] = useState(
     enabled ? 'RECONNECTING' : 'DISCONNECTED'
   );
 
   const lastSeqRef = useRef(initialSeq);
   const onBallRef = useRef(onBall);
+  const onChatRef = useRef(onChat);
+  const onCommentaryRef = useRef(onCommentary);
+  const onReconnectRef = useRef(onReconnect);
   const retryCountRef = useRef(0);
 
   useEffect(() => {
     onBallRef.current = onBall;
   }, [onBall]);
+
+  useEffect(() => {
+    onChatRef.current = onChat;
+  }, [onChat]);
+
+  useEffect(() => {
+    onCommentaryRef.current = onCommentary;
+  }, [onCommentary]);
+
+  useEffect(() => {
+    onReconnectRef.current = onReconnect;
+  }, [onReconnect]);
 
   useEffect(() => {
     if (initialSeq > lastSeqRef.current) {
@@ -44,7 +67,7 @@ export function useMatchWebSocket({ matchId, initialSeq = 0, enabled = true, onB
       const wsBase = resolveWsBaseUrl();
       const wsUrl = `${wsBase}/ws?matchId=${encodeURIComponent(matchId)}&since=${lastSeqRef.current}`;
 
-      setConnectionStatus(retryCountRef.current > 0 ? 'RECONNECTING' : 'RECONNECTING');
+      setConnectionStatus('RECONNECTING');
       socket = new WebSocket(wsUrl);
 
       socket.onopen = () => {
@@ -52,8 +75,12 @@ export function useMatchWebSocket({ matchId, initialSeq = 0, enabled = true, onB
           socket.close();
           return;
         }
+        const wasReconnect = retryCountRef.current > 0;
         retryCountRef.current = 0;
         setConnectionStatus('LIVE');
+        if (wasReconnect) {
+          onReconnectRef.current?.();
+        }
       };
 
       socket.onmessage = (event) => {
@@ -65,6 +92,10 @@ export function useMatchWebSocket({ matchId, initialSeq = 0, enabled = true, onB
             }
             lastSeqRef.current = data.seq;
             onBallRef.current?.(data);
+          } else if (data?.type === 'chat' && data.id) {
+            onChatRef.current?.(data);
+          } else if (data?.type === 'commentary' && data.id) {
+            onCommentaryRef.current?.(data);
           }
         } catch {
           // Ignore malformed payloads safely
@@ -95,7 +126,10 @@ export function useMatchWebSocket({ matchId, initialSeq = 0, enabled = true, onB
       if (reconnectTimer) {
         clearTimeout(reconnectTimer);
       }
-      if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) {
+      if (
+        socket &&
+        (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)
+      ) {
         socket.close();
       }
       setConnectionStatus('DISCONNECTED');

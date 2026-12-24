@@ -33,6 +33,7 @@ model User {
   updatedAt    DateTime      @updatedAt
   predictions  Prediction[]
   chatMessages ChatMessage[]
+  askMessages  AskMessage[]
 }
 
 model Match {
@@ -47,39 +48,62 @@ model Match {
   predictions  Prediction[]
   chatMessages ChatMessage[]
   commentaries Commentary[]
+  askMessages  AskMessage[]
+  players      Player[]
+}
+
+model Player {
+  id           String   @id
+  matchId      String
+  teamName     String
+  name         String
+  role         String
+  battingOrder Int
+  isFictional  Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  match        Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@index([matchId, teamName, battingOrder])
 }
 
 model Ball {
-  id         String   @id @default(uuid())
-  matchId    String
-  innings    Int      @default(1)
-  seq        Int
-  over       Int
-  ballNumber Int
-  runs       Int      @default(0)
-  isWicket   Boolean  @default(false)
-  isLegal    Boolean  @default(true)
-  createdAt  DateTime @default(now())
-  match      Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  id                String   @id @default(uuid())
+  matchId           String
+  cycleNumber       Int      @default(1)
+  innings           Int      @default(1)
+  seq               Int
+  over              Int
+  ballNumber        Int
+  runs              Int      @default(0)
+  isWicket          Boolean  @default(false)
+  isLegal           Boolean  @default(true)
+  strikerId         String?
+  nonStrikerId      String?
+  bowlerId          String?
+  dismissedPlayerId String?
+  createdAt         DateTime @default(now())
+  match             Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
 
   @@unique([matchId, seq])
   @@index([matchId])
+  @@index([matchId, cycleNumber, innings, over])
 }
 
 model Prediction {
-  id        String   @id @default(uuid())
-  matchId   String
-  userId    String
-  innings   Int
-  over      Int
-  bucket    String
-  points    Int      @default(0)
-  isScored  Boolean  @default(false)
-  createdAt DateTime @default(now())
-  match     Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id          String   @id @default(uuid())
+  matchId     String
+  userId      String
+  cycleNumber Int      @default(1)
+  innings     Int
+  over        Int
+  bucket      String
+  points      Int      @default(0)
+  isScored    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  match       Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@unique([matchId, userId, innings, over])
+  @@unique([matchId, userId, cycleNumber, innings, over])
   @@index([matchId])
   @@index([userId])
 }
@@ -106,4 +130,17 @@ model Commentary {
   match     Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
 
   @@index([matchId, createdAt])
+}
+
+model AskMessage {
+  id        String   @id @default(uuid())
+  matchId   String
+  userId    String
+  role      String
+  content   String
+  createdAt DateTime @default(now())
+  match     Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, matchId, createdAt])
 }

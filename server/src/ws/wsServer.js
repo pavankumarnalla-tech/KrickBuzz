@@ -10,6 +10,7 @@ function formatBallMessage(ball) {
     seq: ball.seq,
     id: ball.id,
     matchId: ball.matchId,
+    cycleNumber: ball.cycleNumber ?? 1,
     innings: ball.innings,
     over: ball.over,
     ballNumber: ball.ballNumber,
@@ -54,6 +55,46 @@ export function broadcastBall(ball) {
       client.buffer.push(ball);
     } else {
       sendBallToClient(client, ball);
+    }
+  }
+}
+
+/**
+ * Broadcasts a newly persisted chat message to all clients subscribed to chatMessage.matchId.
+ */
+export function broadcastChatMessage(chatMessage) {
+  if (!chatMessage?.matchId) return;
+  const clients = matchSubscriptions.get(chatMessage.matchId);
+  if (!clients || clients.size === 0) return;
+
+  const payload = JSON.stringify({
+    type: 'chat',
+    ...chatMessage,
+  });
+
+  for (const client of clients) {
+    if (client.ws.readyState === WebSocket.OPEN) {
+      client.ws.send(payload);
+    }
+  }
+}
+
+/**
+ * Broadcasts a newly persisted AI commentary item to all clients subscribed to commentary.matchId.
+ */
+export function broadcastCommentary(commentary) {
+  if (!commentary?.matchId) return;
+  const clients = matchSubscriptions.get(commentary.matchId);
+  if (!clients || clients.size === 0) return;
+
+  const payload = JSON.stringify({
+    type: 'commentary',
+    ...commentary,
+  });
+
+  for (const client of clients) {
+    if (client.ws.readyState === WebSocket.OPEN) {
+      client.ws.send(payload);
     }
   }
 }

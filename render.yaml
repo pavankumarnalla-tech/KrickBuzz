@@ -1,0 +1,50 @@
+services:
+  - type: web
+    name: krikbuzz-live-server
+    runtime: node
+    plan: free
+    rootDir: server
+    buildCommand: npm install && npx prisma generate
+    startCommand: npx prisma migrate deploy && npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 10000
+      - key: CLIENT_URL
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: DIRECT_URL
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: JWT_EXPIRES_IN
+        value: 7d
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GROQ_MODEL
+        value: openai/gpt-oss-120b
+      - key: GROQ_TIMEOUT_MS
+        value: 12000
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-flash-lite-latest
+      - key: GEMINI_TIMEOUT_MS
+        value: 15000
+      - key: GEMINI_MODERATION_TIMEOUT_MS
+        value: 3500
+      - key: GEMINI_RETRY_MAX
+        value: 2
+      - key: ASK_HISTORY_MAX_TURNS
+        value: 6
+      - key: CRICKET_API_KEY
+        sync: false
+      - key: CRICKET_API_BASE_URL
+        value: https://opencricketapi.com
+      - key: CRICKET_API_PLAN
+        value: starter
+      - key: CRICKET_API_TIMEOUT_MS
+        value: 12000

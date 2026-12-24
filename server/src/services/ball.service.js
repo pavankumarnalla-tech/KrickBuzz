@@ -1,7 +1,8 @@
 import { prisma } from '../config/prisma.js';
+import { DEMO_ROSTER_PLAYERS } from '../data/demoRoster.js';
 
 export async function ensureDemoMatch() {
-  return prisma.match.upsert({
+  const match = await prisma.match.upsert({
     where: { id: 'demo' },
     update: {},
     create: {
@@ -12,6 +13,29 @@ export async function ensureDemoMatch() {
       status: 'LIVE',
     },
   });
+
+  const existingPlayers = await prisma.player.count({ where: { matchId: 'demo' } });
+  if (existingPlayers < DEMO_ROSTER_PLAYERS.length) {
+    await prisma.$transaction(
+      DEMO_ROSTER_PLAYERS.map((player) =>
+        prisma.player.upsert({
+          where: { id: player.id },
+          update: {},
+          create: player,
+        })
+      )
+    );
+  }
+
+  return match;
+}
+
+export async function getPlayersForMatch(matchId) {
+  const all = await prisma.player.findMany({
+    where: { matchId },
+    orderBy: [{ teamName: 'asc' }, { battingOrder: 'asc' }],
+  });
+  return all;
 }
 
 export async function updateMatchStatus(matchId, status) {
@@ -55,6 +79,7 @@ export async function getLatestSeq(matchId) {
 
 export async function createBall({
   matchId,
+  cycleNumber = 1,
   innings,
   seq,
   over,
@@ -62,10 +87,15 @@ export async function createBall({
   runs,
   isWicket,
   isLegal,
+  strikerId = null,
+  nonStrikerId = null,
+  bowlerId = null,
+  dismissedPlayerId = null,
 }) {
   return prisma.ball.create({
     data: {
       matchId,
+      cycleNumber,
       innings,
       seq,
       over,
@@ -73,6 +103,10 @@ export async function createBall({
       runs,
       isWicket,
       isLegal,
+      strikerId,
+      nonStrikerId,
+      bowlerId,
+      dismissedPlayerId,
     },
   });
 }

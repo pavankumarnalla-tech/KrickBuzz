@@ -4,11 +4,31 @@ import Button from '../components/ui/Button';
 import Loading from '../components/common/Loading';
 import ErrorState from '../components/common/ErrorState';
 import { fetchMatchSnapshot } from '../services/matchService';
+import {
+  fetchLeaderboard,
+  fetchMyPredictions,
+  submitPrediction,
+} from '../services/predictionService';
+import { fetchChatHistory, sendChatMessage } from '../services/chatService';
+import {
+  askMatch,
+  clearAskHistory,
+  fetchAskHistory,
+  fetchMatchCommentaries,
+} from '../services/aiService';
+import { useAuth } from '../context/AuthContext';
 import { useMatchWebSocket } from '../hooks/useMatchWebSocket';
+import PredictionsPanel from '../components/match/PredictionsPanel';
+import LeaderboardPanel from '../components/match/LeaderboardPanel';
+import ChatPanel from '../components/match/ChatPanel';
+import CommentaryPanel from '../components/match/CommentaryPanel';
+import AskMatchPanel from '../components/match/AskMatchPanel';
 import {
   applyBallToScoreboard,
   mergeBallsDeduplicated,
 } from '../utils/scoreboard';
+import { mergeChatMessagesDeduplicated } from '../utils/chat';
+import { mergeCommentariesDeduplicated } from '../utils/commentary';
 
 const STATUS_BADGE = {
   LIVE: {
@@ -60,11 +80,129 @@ function describeBall(ball) {
 }
 
 export default function MatchDemoPage() {
+  const { user } = useAuth();
   const [match, setMatch] = useState(null);
   const [scoreboard, setScoreboard] = useState(null);
+  const [currentActors, setCurrentActors] = useState(null);
   const [balls, setBalls] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+
+  const [myPredictions, setMyPredictions] = useState([]);
+  const [predLoading, setPredLoading] = useState(false);
+  const [predError, setPredError] = useState('');
+
+  const [leaderboard, setLeaderboard] = useState([]);
+  const [lbLoading, setLbLoading] = useState(false);
+  const [lbError, setLbError] = useState('');
+
+  const [chatMessages, setChatMessages] = useState([]);
+  const [chatLoading, setChatLoading] = useState(false);
+  const [chatError, setChatError] = useState('');
+
+  const [commentaries, setCommentaries] = useState([]);
+  const [commLoading, setCommLoading] = useState(false);
+  const [commError, setCommError] = useState('');
+
+  const askStorageKey = user?.id ? `krikbuzz_ask_history:${user.id}:demo` : null;
+  const [askHistory, setAskHistory] = useState([]);
+  const [askHistoryLoading, setAskHistoryLoading] = useState(false);
+
+  const loadAskHistory = useCallback(async () => {
+    if (!askStorageKey) return;
+    setAskHistoryLoading(true);
+    try {
+      const res = await fetchAskHistory('demo');
+      const serverHistory = res?.history || [];
+      if (serverHistory.length > 0) {
+        setAskHistory(serverHistory);
+        localStorage.setItem(askStorageKey, JSON.stringify(serverHistory));
+      } else {
+        const cached = localStorage.getItem(askStorageKey);
+        if (cached) {
+          setAskHistory(JSON.parse(cached));
+        } else {
+          setAskHistory([]);
+        }
+      }
+    } catch {
+      try {
+        const cached = localStorage.getItem(askStorageKey);
+        if (cached) setAskHistory(JSON.parse(cached));
+      } catch {
+        // ignore storage errors
+      }
+    } finally {
+      setAskHistoryLoading(false);
+    }
+  }, [askStorageKey]);
+
+  const loadCommentaries = useCallback(async () => {
+    setCommLoading(true);
+    setCommError('');
+    try {
+      const res = await fetchMatchCommentaries('demo');
+      setCommentaries((prev) =>
+        mergeCommentariesDeduplicated(prev, res.commentaries || [])
+      );
+    } catch (err) {
+      setCommError(
+        err?.response?.data?.message || err?.message || 'Failed to load AI commentary.'
+      );
+    } finally {
+      setCommLoading(false);
+    }
+  }, []);
+
+  const loadChatHistory = useCallback(async () => {
+    setChatLoading(true);
+    setChatError('');
+    try {
+      const res = await fetchChatHistory('demo');
+      setChatMessages((prev) =>
+        mergeChatMessagesDeduplicated(prev, res.messages || [])
+      );
+    } catch (err) {
+      setChatError(
+        err?.response?.data?.message || err?.message || 'Failed to load chat.'
+      );
+    } finally {
+      setChatLoading(false);
+    }
+  }, []);
+
+  const loadPredictionsAndLeaderboard = useCallback(async () => {
+    setPredLoading(true);
+    setLbLoading(true);
+    setPredError('');
+    setLbError('');
+    try {
+      const [predRes, lbRes] = await Promise.all([
+        fetchMyPredictions('demo'),
+        fetchLeaderboard('demo'),
+      ]);
+      setMyPredictions(predRes.predictions || []);
+      setLeaderboard(lbRes.leaderboard || []);
+    } catch (err) {
+      const msg = err?.response?.data?.message || err?.message || 'Failed to load data.';
+      setPredError(msg);
+      setLbError(msg);
+    } finally {
+      setPredLoading(false);
+      setLbLoading(false);
+    }
+  }, []);
+
+  const refreshCurrentActors = useCallback(async () => {
+    try {
+      const data = await fetchMatchSnapshot('demo');
+      if (data?.currentActors) {
+        setCurrentActors(data.currentActors);
+      }
+    } catch {
+      // Non-blocking refresh; existing actors remain visible
+    }
+  }, []);
 
   const loadSnapshot = useCallback(async () => {
     setLoading(true);
@@ -73,7 +211,12 @@ export default function MatchDemoPage() {
       const data = await fetchMatchSnapshot('demo');
       setMatch(data.match);
       setScoreboard(data.scoreboard);
+      setCurrentActors(data.currentActors || null);
       setBalls(mergeBallsDeduplicated([], data.balls || []));
+      loadPredictionsAndLeaderboard();
+      loadChatHistory();
+      loadCommentaries();
+      loadAskHistory();
     } catch (err) {
       setError(
         err?.response?.data?.message ||
@@ -83,22 +226,96 @@ export default function MatchDemoPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [loadPredictionsAndLeaderboard, loadChatHistory, loadCommentaries, loadAskHistory]);
 
   useEffect(() => {
     loadSnapshot();
   }, [loadSnapshot]);
 
-  const handleIncomingBall = useCallback((ball) => {
-    setScoreboard((prev) => (prev ? applyBallToScoreboard(prev, ball) : prev));
-    setBalls((prev) => mergeBallsDeduplicated(prev, [ball]));
+  const handleIncomingBall = useCallback(
+    (ball) => {
+      setScoreboard((prev) => (prev ? applyBallToScoreboard(prev, ball) : prev));
+      setBalls((prev) => mergeBallsDeduplicated(prev, [ball]));
+      refreshCurrentActors();
+      if (ball.isLegal && ball.ballNumber === 6) {
+        loadPredictionsAndLeaderboard();
+      }
+    },
+    [loadPredictionsAndLeaderboard, refreshCurrentActors]
+  );
+
+  const handleSubmitPrediction = useCallback(
+    async ({ innings, over, bucket }) => {
+      const data = await submitPrediction('demo', { innings, over, bucket });
+      setMyPredictions((prev) => [...prev, data.prediction]);
+      const lbRes = await fetchLeaderboard('demo');
+      setLeaderboard(lbRes.leaderboard || []);
+    },
+    []
+  );
+
+  const handleIncomingChat = useCallback((chatMsg) => {
+    setChatMessages((prev) => mergeChatMessagesDeduplicated(prev, [chatMsg]));
   }, []);
+
+  const handleIncomingCommentary = useCallback((commentary) => {
+    setCommentaries((prev) => mergeCommentariesDeduplicated(prev, [commentary]));
+  }, []);
+
+  const handleSendChat = useCallback(async ({ text, clientMessageId }) => {
+    const res = await sendChatMessage('demo', { text, clientMessageId });
+    if (res?.message) {
+      setChatMessages((prev) => mergeChatMessagesDeduplicated(prev, [res.message]));
+    }
+  }, []);
+
+  const handleAskMatch = useCallback(
+    async (question) => {
+      const matchContext = match
+        ? {
+            matchId: match.id,
+            title: match.title,
+            teamA: match.teamA,
+            teamB: match.teamB,
+            innings: scoreboard?.innings ?? 1,
+            battingTeam:
+              scoreboard?.innings === 2 ? match.teamB : match.teamA,
+          }
+        : null;
+      const res = await askMatch('demo', question, matchContext);
+      if (Array.isArray(res?.history)) {
+        setAskHistory(res.history);
+        if (askStorageKey) {
+          localStorage.setItem(askStorageKey, JSON.stringify(res.history));
+        }
+      }
+      return res;
+    },
+    [askStorageKey, match, scoreboard?.innings]
+  );
+
+  const handleClearAskHistory = useCallback(async () => {
+    await clearAskHistory('demo');
+    setAskHistory([]);
+    if (askStorageKey) {
+      localStorage.removeItem(askStorageKey);
+    }
+  }, [askStorageKey]);
+
+  const handleReconnectSync = useCallback(() => {
+    refreshCurrentActors();
+    loadChatHistory();
+    loadCommentaries();
+  }, [refreshCurrentActors, loadChatHistory, loadCommentaries]);
 
   const { connectionStatus } = useMatchWebSocket({
     matchId: match?.id || '',
     initialSeq: scoreboard?.lastSeq ?? 0,
     enabled: Boolean(match && !loading && !error),
     onBall: handleIncomingBall,
+    onChat: handleIncomingChat,
+    onCommentary: handleIncomingCommentary,
+    onReconnect: handleReconnectSync,
   });
 
   const badge = STATUS_BADGE[connectionStatus] || STATUS_BADGE.DISCONNECTED;
@@ -205,8 +422,133 @@ export default function MatchDemoPage() {
                   </span>
                 </div>
               )}
+
+              {/* Active Demo Players */}
+              <div className="border-t border-zinc-800/80 pt-4">
+                <div className="flex items-center justify-between mb-2.5">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                    Active Players (Fictional Demo)
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  {/* Striker */}
+                  <div className="rounded-lg border border-emerald-900/50 bg-[#0d1210] px-3.5 py-2.5">
+                    <p className="text-[11px] font-medium uppercase tracking-wider text-emerald-400">
+                      Striker *
+                    </p>
+                    {currentActors?.striker ? (
+                      <>
+                        <p className="mt-0.5 text-sm font-semibold text-white truncate">
+                          {currentActors.striker.name}
+                        </p>
+                        <p className="mt-1 text-xs text-zinc-400 tabular-nums">
+                          <strong className="text-zinc-200">
+                            {currentActors.striker.batting.runs}
+                          </strong>
+                          ({currentActors.striker.batting.ballsFaced}) • 4s:{' '}
+                          {currentActors.striker.batting.fours} • 6s:{' '}
+                          {currentActors.striker.batting.sixes} • SR:{' '}
+                          {currentActors.striker.batting.strikeRate}
+                        </p>
+                      </>
+                    ) : (
+                      <p className="mt-1 text-xs text-zinc-500">Not available</p>
+                    )}
+                  </div>
+
+                  {/* Non-Striker */}
+                  <div className="rounded-lg border border-zinc-800/80 bg-[#0d1210] px-3.5 py-2.5">
+                    <p className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
+                      Non-Striker
+                    </p>
+                    {currentActors?.nonStriker ? (
+                      <>
+                        <p className="mt-0.5 text-sm font-semibold text-white truncate">
+                          {currentActors.nonStriker.name}
+                        </p>
+                        <p className="mt-1 text-xs text-zinc-400 tabular-nums">
+                          <strong className="text-zinc-200">
+                            {currentActors.nonStriker.batting.runs}
+                          </strong>
+                          ({currentActors.nonStriker.batting.ballsFaced}) • 4s:{' '}
+                          {currentActors.nonStriker.batting.fours} • 6s:{' '}
+                          {currentActors.nonStriker.batting.sixes} • SR:{' '}
+                          {currentActors.nonStriker.batting.strikeRate}
+                        </p>
+                      </>
+                    ) : (
+                      <p className="mt-1 text-xs text-zinc-500">Not available</p>
+                    )}
+                  </div>
+
+                  {/* Current Bowler */}
+                  <div className="rounded-lg border border-zinc-800/80 bg-[#0d1210] px-3.5 py-2.5">
+                    <p className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
+                      Bowler
+                    </p>
+                    {currentActors?.bowler ? (
+                      <>
+                        <p className="mt-0.5 text-sm font-semibold text-white truncate">
+                          {currentActors.bowler.name}
+                        </p>
+                        <p className="mt-1 text-xs text-zinc-400 tabular-nums">
+                          {currentActors.bowler.bowling.overs}-
+                          {currentActors.bowler.bowling.runsConceded}-
+                          <strong className="text-zinc-200">
+                            {currentActors.bowler.bowling.wicketsTaken}
+                          </strong>{' '}
+                          • Econ: {currentActors.bowler.bowling.economy}
+                        </p>
+                      </>
+                    ) : (
+                      <p className="mt-1 text-xs text-zinc-500">Not available</p>
+                    )}
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
+
+          {/* Predictions & Leaderboard */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <PredictionsPanel
+              scoreboard={scoreboard}
+              balls={balls}
+              predictions={myPredictions}
+              loading={predLoading}
+              error={predError}
+              onSubmit={handleSubmitPrediction}
+            />
+            <LeaderboardPanel
+              leaderboard={leaderboard}
+              loading={lbLoading}
+              error={lbError}
+              onRefresh={loadPredictionsAndLeaderboard}
+            />
+          </div>
+
+          {/* AI Commentary & Ask the Match */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <CommentaryPanel
+              commentaries={commentaries}
+              loading={commLoading}
+              error={commError}
+            />
+            <AskMatchPanel
+              history={askHistory}
+              loadingHistory={askHistoryLoading}
+              onAsk={handleAskMatch}
+              onClear={handleClearAskHistory}
+            />
+          </div>
+
+          {/* Live Match Chat */}
+          <ChatPanel
+            messages={chatMessages}
+            loading={chatLoading}
+            error={chatError}
+            onSend={handleSendChat}
+          />
 
           {/* Ball-by-Ball Feed */}
           <div className="rounded-xl border border-zinc-800 bg-[#111614] overflow-hidden">
