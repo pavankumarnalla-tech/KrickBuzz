@@ -7,7 +7,7 @@ import { useAuth } from '../../context/AuthContext';
 const NAV_LINKS = [
   { label: 'Home', to: '/' },
   { label: 'Live Match', to: '/match/demo' },
-  { label: 'Predictions', to: '/#features', isHash: true },
+  { label: 'Predictions', to: '/predictions' },
 ];
 
 export default function Navbar() {

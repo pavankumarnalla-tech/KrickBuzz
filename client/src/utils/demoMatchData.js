@@ -9,7 +9,7 @@ export const DEMO_MATCH_PREVIEW = {
   series: 'Krikbuzz Premier T20 — Exhibition Preview',
   venue: 'National Cricket Ground, Bengaluru',
   status: '2nd Innings • Demo Preview',
-  statusNote: 'Static preview data — live WebSocket updates arrive in a future phase',
+  statusNote: 'Static preview — open the Match Centre for live simulator updates',
   teams: [
     {
       code: 'STR',

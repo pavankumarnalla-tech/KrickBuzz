@@ -11,47 +11,57 @@ import Button from '../components/ui/Button';
 import SectionHeading from '../components/common/SectionHeading';
 import FeatureCard from '../components/common/FeatureCard';
 import MatchPreview from '../components/common/MatchPreview';
+import { useAuth } from '../context/AuthContext';
+
+export function getSecondaryHeroCta(isAuthenticated) {
+  return isAuthenticated
+    ? { label: 'Explore Predictions', to: '/predictions' }
+    : { label: 'Join the Community', to: '/signup' };
+}
 
 const FEATURES = [
   {
     icon: Activity,
-    title: 'Live Scores',
+    title: 'Live Scoreboard',
     description:
-      'Sub-second scoreboard updates with run rates, partnerships, and innings progression.',
+      'WebSocket-powered scoreboard for the simulated demo match with runs, wickets, overs, extras, and active player stats.',
   },
   {
     icon: MessageSquareText,
     title: 'Ball-by-Ball Commentary',
     description:
-      'Structured delivery logs paired with clear over summaries and key turning points.',
+      'Structured delivery feed paired with AI-generated broadcast commentary persisted for each ball.',
   },
   {
     icon: TrendingUp,
     title: 'Match Predictions',
     description:
-      'Predict match outcomes and over milestones before play locks to earn points.',
+      'Lock in run-range predictions (0–5, 6–10, 11+) before each over starts and earn points when the over completes.',
   },
   {
     icon: Trophy,
     title: 'Fan Leaderboard',
     description:
-      'Track prediction accuracy across matches and climb the community standings.',
+      'Ranked match standings awarding 10 points for exact over predictions and 3 points for adjacent buckets.',
   },
   {
     icon: Users,
     title: 'Live Fan Chat',
     description:
-      'Discuss every delivery, tactical call, and boundary in a dedicated match room.',
+      'Real-time match chat room with persistent history, rate limiting, and automated content moderation.',
   },
   {
     icon: Sparkles,
     title: 'AI Match Assistant',
     description:
-      'Ask contextual questions about match momentum, player form, and historical trends.',
+      'Conversational cricket AI grounded in live simulated match state, conversation memory, and historical OpenCricket data.',
   },
 ];
 
 export default function LandingPage() {
+  const { isAuthenticated } = useAuth();
+  const secondaryCta = getSecondaryHeroCta(isAuthenticated);
+
   return (
     <div>
       {/* Hero Section */}
@@ -77,8 +87,8 @@ export default function LandingPage() {
                   Explore Live Match
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />
                 </Button>
-                <Button to="/signup" variant="secondary" size="lg">
-                  Join the Community
+                <Button to={secondaryCta.to} variant="secondary" size="lg">
+                  {secondaryCta.label}
                 </Button>
               </div>
             </div>
@@ -165,8 +175,8 @@ export default function LandingPage() {
         <div className="mx-auto max-w-6xl px-4 sm:px-6 py-16 sm:py-20">
           <SectionHeading
             eyebrow="Match Centre Preview"
-            title="Live Scoreboard Layout (Static Demo)"
-            description="Below is an explicitly labelled static preview showing how matches will appear once the live match API and WebSocket feed are connected."
+            title="Simulated Demo Match Preview"
+            description="Static preview of our fictional demo teams. Open the Match Centre to follow the live server-side simulator over WebSockets."
           />
           <div className="mt-8">
             <MatchPreview />
@@ -178,9 +188,9 @@ export default function LandingPage() {
       <section id="features" className="bg-[#0b0f0d]">
         <div className="mx-auto max-w-6xl px-4 sm:px-6 py-16 sm:py-20">
           <SectionHeading
-            eyebrow="Platform Roadmap"
-            title="Designed for live match engagement"
-            description="Phase 1 establishes the application foundation. The capabilities below will roll out across upcoming development phases."
+            eyebrow="Explore Krikbuzz Live"
+            title="Built for live match engagement"
+            description="Follow the simulated demo match in real time, lock over-by-over predictions, chat with fans, and ask the AI assistant about live demo state or historical cricket records."
           />
 
           <div className="mt-10 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">

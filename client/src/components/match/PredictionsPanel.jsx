@@ -15,6 +15,7 @@ export default function PredictionsPanel({
   loading,
   error,
   onSubmit,
+  isAuthenticated = true,
 }) {
   const [selectedBucket, setSelectedBucket] = useState('6-10');
   const [submitting, setSubmitting] = useState(false);
@@ -78,7 +79,25 @@ export default function PredictionsPanel({
       </div>
 
       <div className="p-5 space-y-4">
-        {isLocked ? (
+        {!isAuthenticated ? (
+          <div className="rounded-lg border border-zinc-800 bg-[#0d1210] p-4 space-y-3">
+            <div className="flex items-center gap-2 text-sm font-medium text-zinc-200">
+              <Lock className="h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
+              <span>Sign in to submit over predictions</span>
+            </div>
+            <p className="text-xs text-zinc-400">
+              Log in or create an account to lock your run-range prediction before each over starts and earn points on the leaderboard.
+            </p>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Button to="/login" variant="primary" size="sm">
+                Login
+              </Button>
+              <Button to="/signup" variant="secondary" size="sm">
+                Sign Up
+              </Button>
+            </div>
+          </div>
+        ) : isLocked ? (
           <div className="flex items-center gap-2.5 rounded-lg border border-zinc-800 bg-[#0d1210] px-4 py-3 text-sm text-zinc-400">
             <Lock className="h-4 w-4 shrink-0 text-zinc-500" aria-hidden="true" />
             <span>Predictions are closed for this innings.</span>
@@ -190,7 +209,13 @@ export default function PredictionsPanel({
                           : 'text-amber-300'
                       }`}
                     >
-                      {p.isScored ? `${p.points} pts` : 'Pending'}
+                      {p.isScored
+                        ? p.points === 10
+                          ? '10 pts • Exact'
+                          : p.points === 3
+                            ? '3 pts • Adjacent'
+                            : '0 pts • Missed'
+                        : 'Pending'}
                     </span>
                   </li>
                 ))}
