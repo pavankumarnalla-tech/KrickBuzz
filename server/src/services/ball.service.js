@@ -178,3 +178,64 @@ export async function createBall({
     },
   });
 }
+
+/**
+ * Atomically increments and claims the authoritative simulator fencing epoch for a match.
+ */
+export async function claimSimulatorEpoch(matchId, ownerId) {
+  matchCache.delete(matchId);
+  const updated = await prisma.match.update({
+    where: { id: matchId },
+    data: {
+      simulatorEpoch: { increment: 1 },
+      simulatorOwner: ownerId,
+    },
+    select: { simulatorEpoch: true },
+  });
+  return updated.simulatorEpoch;
+}
+
+/**
+ * Persists a ball only if the Match row's authoritative fencing epoch & owner
+ * still match inside the same database transaction (FOR UPDATE).
+ */
+export async function createBallWithFencing(ballData, { expectedEpoch, ownerId }) {
+  return prisma.$transaction(async (tx) => {
+    const rows = await tx.$queryRaw`
+      SELECT "simulatorEpoch", "simulatorOwner"
+      FROM "Match"
+      WHERE "id" = ${ballData.matchId}
+      FOR UPDATE
+    `;
+    const current = rows[0];
+    if (
+      !current ||
+      current.simulatorEpoch !== expectedEpoch ||
+      current.simulatorOwner !== ownerId
+    ) {
+      const err = new Error(
+        `Stale simulator fencing token: expected epoch=${expectedEpoch} owner=${ownerId}, actual epoch=${current?.simulatorEpoch} owner=${current?.simulatorOwner}`
+      );
+      err.code = 'STALE_SIMULATOR_LEASE';
+      throw err;
+    }
+
+    return tx.ball.create({
+      data: {
+        matchId: ballData.matchId,
+        cycleNumber: ballData.cycleNumber ?? 1,
+        innings: ballData.innings,
+        seq: ballData.seq,
+        over: ballData.over,
+        ballNumber: ballData.ballNumber,
+        runs: ballData.runs,
+        isWicket: ballData.isWicket,
+        isLegal: ballData.isLegal,
+        strikerId: ballData.strikerId ?? null,
+        nonStrikerId: ballData.nonStrikerId ?? null,
+        bowlerId: ballData.bowlerId ?? null,
+        dismissedPlayerId: ballData.dismissedPlayerId ?? null,
+      },
+    });
+  });
+}

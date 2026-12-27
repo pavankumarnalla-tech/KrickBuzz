@@ -70,6 +70,8 @@ export function createInitialState(matchId = 'demo', config = {}, rosters = null
     lastSeq: 0,
     target: null,
     status: 'LIVE',
+    currentRunRate: 0,
+    requiredRunRate: null,
     innings1Summary: null,
     innings2Summary: null,
     strikerId: actors.strikerId,
@@ -85,6 +87,32 @@ export function formatOvers(legalBalls, ballsPerOver = 6) {
   const completedOvers = Math.floor(legalBalls / ballsPerOver);
   const ballsInOver = legalBalls % ballsPerOver;
   return `${completedOvers}.${ballsInOver}`;
+}
+
+export function calculateRunRates({
+  runs = 0,
+  legalBalls = 0,
+  innings = 1,
+  target = null,
+  status = 'LIVE',
+  maxOvers = DEFAULT_ENGINE_CONFIG.maxOvers,
+  ballsPerOver = DEFAULT_ENGINE_CONFIG.ballsPerOver,
+}) {
+  const currentRunRate =
+    legalBalls > 0 ? Number(((runs / legalBalls) * ballsPerOver).toFixed(2)) : 0;
+
+  let requiredRunRate = null;
+  if (innings === 2 && target !== null && status !== 'COMPLETED') {
+    const runsRemaining = Math.max(0, target - runs);
+    const ballsRemaining = Math.max(0, maxOvers * ballsPerOver - legalBalls);
+    if (runsRemaining === 0) {
+      requiredRunRate = 0;
+    } else if (ballsRemaining > 0) {
+      requiredRunRate = Number(((runsRemaining / ballsRemaining) * ballsPerOver).toFixed(2));
+    }
+  }
+
+  return { currentRunRate, requiredRunRate };
 }
 
 /**
@@ -236,6 +264,18 @@ export function applyBallToState(prevState, ball) {
       state.status = 'COMPLETED';
     }
   }
+
+  const runRates = calculateRunRates({
+    runs: state.runs,
+    legalBalls: state.legalBalls,
+    innings: state.innings,
+    target: state.target,
+    status: state.status,
+    maxOvers,
+    ballsPerOver,
+  });
+  state.currentRunRate = runRates.currentRunRate;
+  state.requiredRunRate = runRates.requiredRunRate;
 
   return state;
 }

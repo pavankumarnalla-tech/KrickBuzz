@@ -16,6 +16,7 @@ import { useMatchWebSocket } from '../hooks/useMatchWebSocket';
 import ChatPanel from '../components/match/ChatPanel';
 import CommentaryPanel from '../components/match/CommentaryPanel';
 import AskMatchPanel from '../components/match/AskMatchPanel';
+import InningsSummaryCard from '../components/match/InningsSummaryCard';
 import {
   applyBallToScoreboard,
   mergeBallsDeduplicated,
@@ -73,7 +74,7 @@ function describeBall(ball) {
 }
 
 export default function MatchDemoPage() {
-  const { user } = useAuth();
+  const { user, token } = useAuth();
   const [match, setMatch] = useState(null);
   const [scoreboard, setScoreboard] = useState(null);
   const [currentActors, setCurrentActors] = useState(null);
@@ -88,6 +89,7 @@ export default function MatchDemoPage() {
   const [commentaries, setCommentaries] = useState([]);
   const [commLoading, setCommLoading] = useState(false);
   const [commError, setCommError] = useState('');
+  const [inningsSummaries, setInningsSummaries] = useState([]);
 
   const askStorageKey = user?.id ? `krikbuzz_ask_history:${user.id}:demo` : null;
   const [askHistory, setAskHistory] = useState([]);
@@ -176,6 +178,7 @@ export default function MatchDemoPage() {
       setScoreboard(data.scoreboard);
       setCurrentActors(data.currentActors || null);
       setBalls(mergeBallsDeduplicated([], data.balls || []));
+      setInningsSummaries(Array.isArray(data.inningsSummaries) ? data.inningsSummaries : []);
     } catch (err) {
       setError(
         err?.response?.data?.message ||
@@ -213,6 +216,18 @@ export default function MatchDemoPage() {
 
   const handleIncomingCommentary = useCallback((commentary) => {
     setCommentaries((prev) => mergeCommentariesDeduplicated(prev, [commentary]));
+  }, []);
+
+  const handleIncomingInningsSummary = useCallback((summary) => {
+    if (!summary?.id) return;
+    setInningsSummaries((prev) => {
+      const filtered = prev.filter(
+        (item) =>
+          item.id !== summary.id &&
+          !(item.cycleNumber === summary.cycleNumber && item.innings === summary.innings)
+      );
+      return [...filtered, summary].sort((a, b) => a.innings - b.innings);
+    });
   }, []);
 
   const handleSendChat = useCallback(async ({ text, clientMessageId }) => {
@@ -286,13 +301,20 @@ export default function MatchDemoPage() {
 
   const { connectionStatus } = useMatchWebSocket({
     matchId: match?.id || '',
+    token,
     initialSeq: scoreboard?.lastSeq ?? 0,
-    enabled: Boolean(match && !loading && !error),
+    enabled: Boolean(match && token && !loading && !error),
     onBall: handleIncomingBall,
     onChat: handleIncomingChat,
     onCommentary: handleIncomingCommentary,
+    onInningsSummary: handleIncomingInningsSummary,
     onReconnect: handleReconnectSync,
   });
+
+  const activeCycleNumber = scoreboard?.cycleNumber ?? 1;
+  const activeCycleSummaries = inningsSummaries.filter(
+    (s) => (s.cycleNumber ?? 1) === activeCycleNumber
+  );
 
   const badge = STATUS_BADGE[connectionStatus] || STATUS_BADGE.DISCONNECTED;
   const StatusIcon = badge.Icon;
@@ -442,7 +464,10 @@ export default function MatchDemoPage() {
                     {scoreboard.runs}/{scoreboard.wickets}
                   </p>
                   <p className="mt-1 text-sm tabular-nums text-zinc-400">
-                    {scoreboard.overs} overs • Extras: {scoreboard.extras}
+                    {scoreboard.overs} overs • Extras: {scoreboard.extras} • CRR:{' '}
+                    <span className="text-zinc-200 font-medium">
+                      {Number(scoreboard.currentRunRate ?? 0).toFixed(2)}
+                    </span>
                   </p>
                 </div>
               </div>
@@ -452,13 +477,22 @@ export default function MatchDemoPage() {
                   <span>
                     Target: <strong className="text-white">{scoreboard.target}</strong>
                   </span>
-                  {scoreboard.runs < scoreboard.target ? (
-                    <span className="tabular-nums">
-                      Need {scoreboard.target - scoreboard.runs} runs
-                    </span>
-                  ) : (
-                    <span className="font-semibold text-emerald-200">Target achieved</span>
-                  )}
+                  <div className="flex flex-wrap items-center gap-3 tabular-nums">
+                    {scoreboard.runs < scoreboard.target ? (
+                      <span>Need {scoreboard.target - scoreboard.runs} runs</span>
+                    ) : (
+                      <span className="font-semibold text-emerald-200">Target achieved</span>
+                    )}
+                    {scoreboard.requiredRunRate !== null &&
+                      scoreboard.requiredRunRate !== undefined && (
+                        <span>
+                          RRR:{' '}
+                          <strong className="text-white">
+                            {Number(scoreboard.requiredRunRate).toFixed(2)}
+                          </strong>
+                        </span>
+                      )}
+                  </div>
                 </div>
               )}
 
@@ -559,6 +593,12 @@ export default function MatchDemoPage() {
               </div>
             </div>
           </div>
+
+          {activeCycleSummaries.length > 0 && (
+            <div className="order-3 lg:order-none min-w-0">
+              <InningsSummaryCard summaries={activeCycleSummaries} />
+            </div>
+          )}
 
           {/* AI Commentary & Ask the Match */}
           <div className="contents lg:grid lg:grid-cols-2 lg:gap-6">

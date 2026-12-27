@@ -40,9 +40,12 @@ async function signupAndLogin(name, email) {
   return loginRes.json();
 }
 
-function connectWs(matchId) {
+function connectWs(matchId, token) {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(`${wsBaseUrl}/ws?matchId=${encodeURIComponent(matchId)}&since=0`);
+    const ws = new WebSocket(
+      `${wsBaseUrl}/ws?matchId=${encodeURIComponent(matchId)}&since=0`,
+      ['krikbuzz-ws', token]
+    );
     const messages = [];
     ws.on('message', (raw) => {
       try {
@@ -143,8 +146,8 @@ test('Live chat enforces auth, validation, persistence, multi-client WS broadcas
   assert.equal(emptyRes.status, 400);
 
   // Connect two WebSocket clients
-  const c1 = await connectWs(matchId);
-  const c2 = await connectWs(matchId);
+  const c1 = await connectWs(matchId, user.token);
+  const c2 = await connectWs(matchId, user.token);
 
   const waitSub = Date.now();
   while (getSubscriberCount(matchId) < 2 && Date.now() - waitSub < 5000) {

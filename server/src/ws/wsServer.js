@@ -1,8 +1,47 @@
 import { WebSocket, WebSocketServer } from 'ws';
+import { verifyAccessToken } from '../middleware/auth.middleware.js';
 import { getBallsForMatchSince, getMatchById } from '../services/ball.service.js';
+import {
+  closeRedisClients,
+  initRedisHub,
+  publishMatchEvent,
+} from '../services/redis.service.js';
 
+const WS_SUBPROTOCOL = 'krikbuzz-ws';
 const matchSubscriptions = new Map();
 let wssInstance = null;
+
+function extractWsToken(request) {
+  const authHeader = request.headers.authorization;
+  if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+    const token = authHeader.slice(7).trim();
+    if (token) return token;
+  }
+
+  const protocolHeader = request.headers['sec-websocket-protocol'];
+  if (typeof protocolHeader === 'string' && protocolHeader.trim()) {
+    const parts = protocolHeader
+      .split(',')
+      .map((p) => p.trim())
+      .filter(Boolean);
+    for (const part of parts) {
+      if (part !== WS_SUBPROTOCOL) {
+        return part;
+      }
+    }
+  }
+
+  return null;
+}
+
+function rejectUpgrade(socket, statusCode = 401, reason = 'Unauthorized') {
+  try {
+    socket.write(`HTTP/1.1 ${statusCode} ${reason}\r\nConnection: close\r\n\r\n`);
+  } catch {
+    // ignore write errors on closing socket
+  }
+  socket.destroy();
+}
 
 function formatBallMessage(ball, currentActors = null) {
   return JSON.stringify({
@@ -42,11 +81,7 @@ function removeClient(client) {
   }
 }
 
-/**
- * Broadcasts a newly persisted ball to all clients subscribed to ball.matchId.
- * Guarantees ascending seq and no duplicates per client.
- */
-export function broadcastBall(ball, currentActors = null) {
+function deliverBallLocally(ball, currentActors = null) {
   if (!ball?.matchId) return;
   const clients = matchSubscriptions.get(ball.matchId);
   if (!clients || clients.size === 0) return;
@@ -60,17 +95,14 @@ export function broadcastBall(ball, currentActors = null) {
   }
 }
 
-/**
- * Broadcasts a newly persisted chat message to all clients subscribed to chatMessage.matchId.
- */
-export function broadcastChatMessage(chatMessage) {
-  if (!chatMessage?.matchId) return;
-  const clients = matchSubscriptions.get(chatMessage.matchId);
+function deliverJsonToMatch(matchId, type, data) {
+  if (!matchId) return;
+  const clients = matchSubscriptions.get(matchId);
   if (!clients || clients.size === 0) return;
 
   const payload = JSON.stringify({
-    type: 'chat',
-    ...chatMessage,
+    type,
+    ...data,
   });
 
   for (const client of clients) {
@@ -80,24 +112,70 @@ export function broadcastChatMessage(chatMessage) {
   }
 }
 
+function handleRemoteMatchEvent(event) {
+  if (!event?.type) return;
+  if (event.type === 'ball') {
+    deliverBallLocally(event.ball, event.currentActors ?? null);
+  } else if (event.type === 'chat') {
+    deliverJsonToMatch(event.data?.matchId, 'chat', event.data);
+  } else if (event.type === 'commentary') {
+    deliverJsonToMatch(event.data?.matchId, 'commentary', event.data);
+  } else if (event.type === 'innings_summary') {
+    deliverJsonToMatch(event.data?.matchId, 'innings_summary', event.data);
+  }
+}
+
 /**
- * Broadcasts a newly persisted AI commentary item to all clients subscribed to commentary.matchId.
+ * Broadcasts a newly persisted ball to all clients subscribed to ball.matchId
+ * across local and Redis-connected backend instances.
+ */
+export function broadcastBall(ball, currentActors = null) {
+  if (!ball?.matchId) return;
+  deliverBallLocally(ball, currentActors);
+  void publishMatchEvent(ball.matchId, {
+    type: 'ball',
+    ball,
+    currentActors,
+  });
+}
+
+/**
+ * Broadcasts a newly persisted chat message to all clients subscribed to chatMessage.matchId
+ * across local and Redis-connected backend instances.
+ */
+export function broadcastChatMessage(chatMessage) {
+  if (!chatMessage?.matchId) return;
+  deliverJsonToMatch(chatMessage.matchId, 'chat', chatMessage);
+  void publishMatchEvent(chatMessage.matchId, {
+    type: 'chat',
+    data: chatMessage,
+  });
+}
+
+/**
+ * Broadcasts a newly persisted AI commentary item to all clients subscribed to commentary.matchId
+ * across local and Redis-connected backend instances.
  */
 export function broadcastCommentary(commentary) {
   if (!commentary?.matchId) return;
-  const clients = matchSubscriptions.get(commentary.matchId);
-  if (!clients || clients.size === 0) return;
-
-  const payload = JSON.stringify({
+  deliverJsonToMatch(commentary.matchId, 'commentary', commentary);
+  void publishMatchEvent(commentary.matchId, {
     type: 'commentary',
-    ...commentary,
+    data: commentary,
   });
+}
 
-  for (const client of clients) {
-    if (client.ws.readyState === WebSocket.OPEN) {
-      client.ws.send(payload);
-    }
-  }
+/**
+ * Broadcasts a newly persisted AI innings summary to all clients subscribed to summary.matchId
+ * across local and Redis-connected backend instances.
+ */
+export function broadcastInningsSummary(summary) {
+  if (!summary?.matchId) return;
+  deliverJsonToMatch(summary.matchId, 'innings_summary', summary);
+  void publishMatchEvent(summary.matchId, {
+    type: 'innings_summary',
+    data: summary,
+  });
 }
 
 export function initWebSocketServer(httpServer) {
@@ -105,10 +183,17 @@ export function initWebSocketServer(httpServer) {
     return wssInstance;
   }
 
-  const wss = new WebSocketServer({ noServer: true });
+  const wss = new WebSocketServer({
+    noServer: true,
+    handleProtocols(protocols) {
+      return protocols.has(WS_SUBPROTOCOL) ? WS_SUBPROTOCOL : false;
+    },
+  });
   wssInstance = wss;
 
-  const handleUpgrade = (request, socket, head) => {
+  void initRedisHub({ onMatchEvent: handleRemoteMatchEvent });
+
+  const handleUpgrade = async (request, socket, head) => {
     try {
       const url = new URL(request.url || '/', 'http://localhost');
       if (url.pathname !== '/ws') {
@@ -116,6 +201,26 @@ export function initWebSocketServer(httpServer) {
         return;
       }
 
+      const token = extractWsToken(request);
+      if (!token) {
+        rejectUpgrade(socket, 401, 'Unauthorized');
+        return;
+      }
+
+      let user;
+      try {
+        user = await verifyAccessToken(token);
+      } catch (err) {
+        const code = err?.statusCode === 500 ? 500 : 401;
+        rejectUpgrade(socket, code, code === 500 ? 'Internal Server Error' : 'Unauthorized');
+        return;
+      }
+
+      if (socket.destroyed) {
+        return;
+      }
+
+      request.user = user;
       wss.handleUpgrade(request, socket, head, (ws) => {
         wss.emit('connection', ws, request, url);
       });
@@ -224,7 +329,8 @@ export function initWebSocketServer(httpServer) {
   return wss;
 }
 
-export function closeWebSocketServer() {
+export async function closeWebSocketServer() {
+  await closeRedisClients();
   return new Promise((resolve) => {
     if (!wssInstance) {
       resolve();

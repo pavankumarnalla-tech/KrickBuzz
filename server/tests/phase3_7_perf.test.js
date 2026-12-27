@@ -54,9 +54,12 @@ async function signupAndLogin(name, email) {
   return loginRes.json();
 }
 
-function connectWs(matchId) {
+function connectWs(matchId, token) {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(`${wsBaseUrl}/ws?matchId=${encodeURIComponent(matchId)}&since=0`);
+    const ws = new WebSocket(
+      `${wsBaseUrl}/ws?matchId=${encodeURIComponent(matchId)}&since=0`,
+      ['krikbuzz-ws', token]
+    );
     const messages = [];
     ws.on('message', (raw) => {
       try {
@@ -280,7 +283,7 @@ test('Moderation cache avoids repeated Gemini calls, rejected messages are not s
   });
 
   const user = await signupAndLogin('IdemFan', `chat.idem.${Date.now()}@example.com`);
-  const wsClient = await connectWs(matchId);
+  const wsClient = await connectWs(matchId, user.token);
 
   const waitSub = Date.now();
   while (getSubscriberCount(matchId) < 1 && Date.now() - waitSub < 5000) {

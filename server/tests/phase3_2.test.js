@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import jwt from 'jsonwebtoken';
 import { WebSocket } from 'ws';
 import app from '../src/app.js';
+import { env } from '../src/config/env.js';
 import { prisma } from '../src/config/prisma.js';
 import { createBall } from '../src/services/ball.service.js';
 import {
@@ -18,11 +20,20 @@ import {
 
 let httpServer;
 let wsBaseUrl;
+let testUser;
+let validToken;
 const createdMatchIds = [];
 
-function connectWs(query) {
+function connectWs(query, { token = validToken, useHeader = false } = {}) {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(`${wsBaseUrl}/ws${query}`);
+    const ws = useHeader
+      ? new WebSocket(`${wsBaseUrl}/ws${query}`, {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        })
+      : new WebSocket(
+          `${wsBaseUrl}/ws${query}`,
+          token ? ['krikbuzz-ws', token] : undefined
+        );
     const messages = [];
 
     ws.on('message', (data) => {
@@ -35,6 +46,27 @@ function connectWs(query) {
 
     ws.once('open', () => resolve({ ws, messages }));
     ws.once('error', reject);
+  });
+}
+
+function expectWsUpgradeRejected(query, { protocols, headers } = {}) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(
+      `${wsBaseUrl}/ws${query}`,
+      protocols,
+      headers ? { headers } : undefined
+    );
+    ws.once('open', () => {
+      ws.close();
+      reject(new Error('Expected WebSocket upgrade to be rejected, but it opened.'));
+    });
+    ws.once('unexpected-response', (_req, res) => {
+      resolve(res.statusCode);
+    });
+    ws.once('error', (err) => {
+      // Fallback if socket destroyed before HTTP response parsed
+      resolve(err);
+    });
   });
 }
 
@@ -54,6 +86,18 @@ function waitForCount(messages, count, timeoutMs = 4000) {
 }
 
 test.before(async () => {
+  testUser = await prisma.user.create({
+    data: {
+      name: 'WS Test Fan',
+      email: `ws-test-${Date.now()}@krikbuzz.test`,
+      passwordHash: 'not-used-in-ws-test',
+      role: 'USER',
+    },
+  });
+  validToken = jwt.sign({ sub: testUser.id, role: testUser.role }, env.jwtSecret, {
+    expiresIn: '1h',
+  });
+
   await new Promise((resolve) => {
     httpServer = app.listen(0, () => {
       const { port } = httpServer.address();
@@ -72,10 +116,49 @@ test.after(async () => {
       where: { id: { in: createdMatchIds } },
     });
   }
+  if (testUser?.id) {
+    await prisma.user.deleteMany({
+      where: { id: testUser.id },
+    });
+  }
   await prisma.$disconnect();
   if (httpServer) {
     await new Promise((resolve) => httpServer.close(resolve));
   }
+});
+
+test('WebSocket upgrade enforces JWT auth via subprotocol or Authorization header and rejects missing/invalid/expired/query tokens', async () => {
+  // Missing token
+  const missingStatus = await expectWsUpgradeRejected('?matchId=demo');
+  assert.equal(missingStatus, 401);
+
+  // Query-string-only token must NOT authenticate
+  const queryStatus = await expectWsUpgradeRejected(`?matchId=demo&token=${validToken}`);
+  assert.equal(queryStatus, 401);
+
+  // Invalid token
+  const invalidStatus = await expectWsUpgradeRejected('?matchId=demo', {
+    protocols: ['krikbuzz-ws', 'not.a.valid.jwt'],
+  });
+  assert.equal(invalidStatus, 401);
+
+  // Expired token
+  const expiredToken = jwt.sign({ sub: testUser.id, role: testUser.role }, env.jwtSecret, {
+    expiresIn: -10,
+  });
+  const expiredStatus = await expectWsUpgradeRejected('?matchId=demo', {
+    protocols: ['krikbuzz-ws', expiredToken],
+  });
+  assert.equal(expiredStatus, 401);
+
+  // Valid token via Sec-WebSocket-Protocol (negotiates krikbuzz-ws, never echoes JWT)
+  const subprotoClient = await connectWs('?matchId=demo&since=999999999');
+  assert.equal(subprotoClient.ws.protocol, 'krikbuzz-ws');
+  subprotoClient.ws.close();
+
+  // Valid token via Authorization: Bearer header
+  const headerClient = await connectWs('?matchId=demo&since=999999999', { useHeader: true });
+  headerClient.ws.close();
 });
 
 test('Invalid and missing matchIds close cleanly with error message', async () => {
@@ -220,24 +303,37 @@ test('Multiple clients receive live broadcasts under 1s and reconnect catches mi
   c2Reconnected.ws.close();
 });
 
-test('Demo simulator broadcasts persisted delivery to /ws?matchId=demo client', async () => {
-  const simState = await startDemoSimulator({ intervalMs: 60000 });
-  const demoClient = await connectWs(`?matchId=demo&since=${simState.lastSeq}`);
+test('Demo simulator broadcasts persisted delivery to isolated match /ws client', async () => {
+  const matchId = `ws-sim-${Date.now()}`;
+  createdMatchIds.push(matchId);
+
+  await prisma.match.create({
+    data: {
+      id: matchId,
+      title: 'WS Simulator Isolation Test',
+      teamA: 'Team A',
+      teamB: 'Team B',
+      status: 'LIVE',
+    },
+  });
+
+  const simState = await startDemoSimulator({ matchId, intervalMs: 60000 });
+  const simClient = await connectWs(`?matchId=${matchId}&since=${simState.lastSeq}`);
 
   const waitSub = Date.now();
-  while (getSubscriberCount('demo') < 1 && Date.now() - waitSub < 5000) {
+  while (getSubscriberCount(matchId) < 1 && Date.now() - waitSub < 5000) {
     await new Promise((r) => setTimeout(r, 25));
   }
-  assert.ok(getSubscriberCount('demo') >= 1);
+  assert.ok(getSubscriberCount(matchId) >= 1);
 
   const tick = await tickDemoSimulator();
   assert.ok(tick);
 
-  await waitForCount(demoClient.messages, 1);
-  assert.equal(demoClient.messages[0].type, 'ball');
-  assert.equal(demoClient.messages[0].matchId, 'demo');
-  assert.equal(demoClient.messages[0].seq, tick.ball.seq);
+  await waitForCount(simClient.messages, 1);
+  assert.equal(simClient.messages[0].type, 'ball');
+  assert.equal(simClient.messages[0].matchId, matchId);
+  assert.equal(simClient.messages[0].seq, tick.ball.seq);
 
-  demoClient.ws.close();
+  simClient.ws.close();
   stopDemoSimulator();
 });

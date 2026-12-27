@@ -6,54 +6,84 @@ import {
   reconstructStateFromBalls,
 } from './matchEngine.js';
 import {
-  createBall,
+  claimSimulatorEpoch,
+  createBallWithFencing,
   ensureDemoMatch,
   getActiveCycleBallsForMatch,
   getLatestSeq,
+  getMatchById,
   getPlayersForMatch,
   updateMatchStatus,
 } from '../services/ball.service.js';
 import { formatActorWithStats } from '../services/cricketTools.service.js';
 import { scoreCompletedOver } from '../services/prediction.service.js';
 import { generateAndBroadcastCommentary } from '../services/commentary.service.js';
+import { generateAndBroadcastInningsSummary } from '../services/inningsSummary.service.js';
+import {
+  acquireSimulatorLock,
+  getInstanceId,
+  isRedisConfigured,
+  releaseSimulatorLock,
+  renewSimulatorLock,
+} from '../services/redis.service.js';
+import { env } from '../config/env.js';
 import { broadcastBall } from '../ws/wsServer.js';
 
 const DEMO_MATCH_ID = 'demo';
 const DEFAULT_INTERVAL_MS = 3000;
 
+let activeMatchId = DEMO_MATCH_ID;
 let state = createInitialState(DEMO_MATCH_ID);
 let playerByIdCache = new Map();
 let intervalHandle = null;
+let leaseHandle = null;
+let standbyHandle = null;
 let isRunning = false;
 let isTicking = false;
 let startPromise = null;
+let ownedEpoch = null;
+let startGeneration = 0;
 
 /**
  * Generates and persists one delivery for the demo match.
- * Safe against concurrent ticks and duplicate sequence numbers.
+ * Enforces DB-level fencing epoch validation inside the ball insert transaction.
  */
 export async function tickDemoSimulator() {
-  if (isTicking) {
+  if (isTicking || !isRunning || ownedEpoch === null) {
     return null;
   }
 
+  const tickEpoch = ownedEpoch;
+  const ownerId = getInstanceId();
   isTicking = true;
   try {
     const nextDelivery = generateNextDelivery(state);
 
     let savedBall;
     try {
-      savedBall = await createBall(nextDelivery);
+      savedBall = await createBallWithFencing(nextDelivery, {
+        expectedEpoch: tickEpoch,
+        ownerId,
+      });
     } catch (err) {
+      if (err?.code === 'STALE_SIMULATOR_LEASE') {
+        console.warn(`[MatchSimulator] ${err.message}; stopping stale simulator.`);
+        clearSimulatorTimers();
+        isRunning = false;
+        ownedEpoch = null;
+        return null;
+      }
       // Handle P2002 unique constraint on (matchId, seq) by resyncing lastSeq from DB
       if (err?.code === 'P2002') {
-        const dbSeq = await getLatestSeq(DEMO_MATCH_ID);
+        const dbSeq = await getLatestSeq(activeMatchId);
         state = { ...state, lastSeq: Math.max(state.lastSeq, dbSeq) };
         return null;
       }
       throw err;
     }
 
+    const prevInnings = state.innings;
+    const prevStatus = state.status;
     state = applyBallToState(state, savedBall);
 
     if (savedBall.isLegal && savedBall.ballNumber === state.config.ballsPerOver) {
@@ -92,6 +122,22 @@ export async function tickDemoSimulator() {
     // Fire-and-forget async AI commentary: never delays ball simulation or score broadcasts
     void generateAndBroadcastCommentary(savedBall, state);
 
+    // Fire-and-forget async AI innings summary on innings completion
+    const activeCycle = savedBall.cycleNumber ?? state.cycleNumber ?? 1;
+    if (prevInnings === 1 && state.innings === 2) {
+      void generateAndBroadcastInningsSummary({
+        matchId: savedBall.matchId,
+        cycleNumber: activeCycle,
+        innings: 1,
+      });
+    } else if (prevStatus !== 'COMPLETED' && state.status === 'COMPLETED') {
+      void generateAndBroadcastInningsSummary({
+        matchId: savedBall.matchId,
+        cycleNumber: activeCycle,
+        innings: 2,
+      });
+    }
+
     return { ball: savedBall, state: getSimulatorState() };
   } catch (err) {
     console.error('[MatchSimulator] Error during delivery tick:', err.message);
@@ -101,8 +147,36 @@ export async function tickDemoSimulator() {
   }
 }
 
+function clearSimulatorTimers() {
+  if (intervalHandle) {
+    clearInterval(intervalHandle);
+    intervalHandle = null;
+  }
+  if (leaseHandle) {
+    clearInterval(leaseHandle);
+    leaseHandle = null;
+  }
+  if (standbyHandle) {
+    clearInterval(standbyHandle);
+    standbyHandle = null;
+  }
+}
+
+function scheduleStandbyTakeover(options, lockTtlMs) {
+  if (standbyHandle) return;
+  const retryMs = Math.max(Math.floor(lockTtlMs / 2), 1000);
+  standbyHandle = setInterval(() => {
+    if (!isRunning && !startPromise) {
+      void startDemoSimulator(options);
+    }
+  }, retryMs);
+  if (typeof standbyHandle.unref === 'function') {
+    standbyHandle.unref();
+  }
+}
+
 /**
- * Starts the singleton demo match simulator.
+ * Starts the singleton demo match simulator (or enters standby when Redis lock is held by another instance).
  * Reconstructs state from existing persisted Ball rows so restarts never duplicate seq.
  */
 export async function startDemoSimulator(options = {}) {
@@ -114,22 +188,113 @@ export async function startDemoSimulator(options = {}) {
   }
 
   const intervalMs = options.intervalMs ?? DEFAULT_INTERVAL_MS;
+  const targetMatchId = options.matchId || DEMO_MATCH_ID;
+  const useLock = options.useDistributedLock ?? isRedisConfigured();
+  const lockTtlMs = options.lockTtlMs ?? env.simulatorLockTtlMs;
+  const myGeneration = ++startGeneration;
+
+  const isCancelled = () => myGeneration !== startGeneration;
 
   startPromise = (async () => {
+    let acquiredLockHere = false;
     try {
-      const match = await ensureDemoMatch();
-      await updateMatchStatus(DEMO_MATCH_ID, 'LIVE');
+      activeMatchId = targetMatchId;
+
+      if (useLock) {
+        const lock = await acquireSimulatorLock(targetMatchId, lockTtlMs);
+        if (isCancelled()) {
+          if (lock.acquired) {
+            await releaseSimulatorLock(targetMatchId).catch(() => {});
+          }
+          return getSimulatorState();
+        }
+        if (!lock.acquired) {
+          console.info(
+            `[MatchSimulator] Standby mode for match="${targetMatchId}" (lock owned by another instance or Redis unavailable).`
+          );
+          scheduleStandbyTakeover(options, lockTtlMs);
+          return getSimulatorState();
+        }
+
+        acquiredLockHere = true;
+
+        if (isRedisConfigured()) {
+          const renewMs = Math.max(Math.floor(lockTtlMs / 3), 400);
+          leaseHandle = setInterval(async () => {
+            const renewed = await renewSimulatorLock(targetMatchId, lockTtlMs);
+            if (!renewed && isRunning) {
+              console.warn(
+                `[MatchSimulator] Lost simulator lease for match="${targetMatchId}"; pausing active simulation and entering standby.`
+              );
+              clearSimulatorTimers();
+              isRunning = false;
+              ownedEpoch = null;
+              scheduleStandbyTakeover(options, lockTtlMs);
+            }
+          }, renewMs);
+          if (typeof leaseHandle.unref === 'function') {
+            leaseHandle.unref();
+          }
+        }
+      }
+
+      if (standbyHandle) {
+        clearInterval(standbyHandle);
+        standbyHandle = null;
+      }
+
+      const match =
+        targetMatchId === DEMO_MATCH_ID
+          ? await ensureDemoMatch()
+          : await getMatchById(targetMatchId);
+      if (isCancelled()) {
+        clearSimulatorTimers();
+        if (acquiredLockHere && useLock) {
+          await releaseSimulatorLock(targetMatchId).catch(() => {});
+        }
+        return getSimulatorState();
+      }
+      if (!match) {
+        throw new Error(`Match "${targetMatchId}" not found.`);
+      }
+
+      await updateMatchStatus(targetMatchId, 'LIVE');
+      if (isCancelled()) {
+        clearSimulatorTimers();
+        if (acquiredLockHere && useLock) {
+          await releaseSimulatorLock(targetMatchId).catch(() => {});
+        }
+        return getSimulatorState();
+      }
 
       const [existingBalls, players] = await Promise.all([
-        getActiveCycleBallsForMatch(DEMO_MATCH_ID),
-        getPlayersForMatch(DEMO_MATCH_ID),
+        getActiveCycleBallsForMatch(targetMatchId),
+        getPlayersForMatch(targetMatchId),
       ]);
+      if (isCancelled()) {
+        clearSimulatorTimers();
+        if (acquiredLockHere && useLock) {
+          await releaseSimulatorLock(targetMatchId).catch(() => {});
+        }
+        return getSimulatorState();
+      }
+
+      const claimedEpoch = await claimSimulatorEpoch(targetMatchId, getInstanceId());
+      if (isCancelled()) {
+        clearSimulatorTimers();
+        if (acquiredLockHere && useLock) {
+          await releaseSimulatorLock(targetMatchId).catch(() => {});
+        }
+        return getSimulatorState();
+      }
+
+      ownedEpoch = claimedEpoch;
       playerByIdCache = new Map(players.map((p) => [p.id, p]));
       const rosters = {
         teamAPlayers: players.filter((p) => p.teamName === match.teamA),
         teamBPlayers: players.filter((p) => p.teamName === match.teamB),
       };
-      state = reconstructStateFromBalls(existingBalls, DEMO_MATCH_ID, options.config, rosters);
+      state = reconstructStateFromBalls(existingBalls, targetMatchId, options.config, rosters);
 
       isRunning = true;
       intervalHandle = setInterval(() => {
@@ -141,13 +306,18 @@ export async function startDemoSimulator(options = {}) {
       }
 
       console.log(
-        `[MatchSimulator] Demo match simulator started (interval=${intervalMs}ms, restoredSeq=${state.lastSeq}, innings=${state.innings}, score=${state.runs}/${state.wickets} in ${formatOvers(state.legalBalls)} ov)`
+        `[MatchSimulator] Demo match simulator started (epoch=${ownedEpoch}, interval=${intervalMs}ms, restoredSeq=${state.lastSeq}, innings=${state.innings}, score=${state.runs}/${state.wickets} in ${formatOvers(state.legalBalls)} ov)`
       );
 
       return getSimulatorState();
     } catch (err) {
       console.error('[MatchSimulator] Failed to start simulator:', err.message);
+      clearSimulatorTimers();
       isRunning = false;
+      ownedEpoch = null;
+      if (acquiredLockHere && useLock) {
+        await releaseSimulatorLock(targetMatchId).catch(() => {});
+      }
       return getSimulatorState();
     } finally {
       startPromise = null;
@@ -158,11 +328,13 @@ export async function startDemoSimulator(options = {}) {
 }
 
 export function stopDemoSimulator() {
-  if (intervalHandle) {
-    clearInterval(intervalHandle);
-    intervalHandle = null;
-  }
+  startGeneration += 1;
+  clearSimulatorTimers();
   isRunning = false;
+  ownedEpoch = null;
+  if (isRedisConfigured()) {
+    void releaseSimulatorLock(activeMatchId);
+  }
 }
 
 export function getSimulatorState() {
@@ -170,5 +342,6 @@ export function getSimulatorState() {
     ...state,
     overs: formatOvers(state.legalBalls, state.config.ballsPerOver),
     isRunning,
+    ownedEpoch,
   };
 }

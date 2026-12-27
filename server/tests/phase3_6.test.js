@@ -50,9 +50,12 @@ async function signupAndLogin(name, email) {
   return loginRes.json();
 }
 
-function connectWs(matchId) {
+function connectWs(matchId, token) {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(`${wsBaseUrl}/ws?matchId=${encodeURIComponent(matchId)}&since=0`);
+    const ws = new WebSocket(
+      `${wsBaseUrl}/ws?matchId=${encodeURIComponent(matchId)}&since=0`,
+      ['krikbuzz-ws', token]
+    );
     const messages = [];
     ws.on('message', (raw) => {
       try {
@@ -130,7 +133,8 @@ test('AI commentary persists to Supabase, broadcasts over WS, and fails safely w
     },
   });
 
-  const client = await connectWs(matchId);
+  const user = await signupAndLogin('CommFan', `comm.fan.${Date.now()}@example.com`);
+  const client = await connectWs(matchId, user.token);
   const waitSub = Date.now();
   while (getSubscriberCount(matchId) < 1 && Date.now() - waitSub < 5000) {
     await new Promise((r) => setTimeout(r, 25));
@@ -167,13 +171,23 @@ test('AI commentary persists to Supabase, broadcasts over WS, and fails safely w
   const listBody = await listRes.json();
   assert.equal(listBody.commentaries.length, 1);
 
-  // Gemini failure must return null and never throw
+  // Gemini failure on a new ball must return null and never throw
+  const ball2 = await createBall({
+    matchId,
+    innings: 1,
+    seq: 2,
+    over: 0,
+    ballNumber: 2,
+    runs: 0,
+    isWicket: false,
+    isLegal: true,
+  });
   setGeminiTransport(async () => {
     const err = new Error('Simulated timeout');
     err.statusCode = 504;
     throw err;
   });
-  const failed = await generateAndBroadcastCommentary(ball, null);
+  const failed = await generateAndBroadcastCommentary(ball2, null, { maxAttempts: 1 });
   assert.equal(failed, null);
 
   resetGeminiTransport();

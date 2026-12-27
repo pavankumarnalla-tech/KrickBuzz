@@ -1,9 +1,11 @@
 import { prisma } from '../config/prisma.js';
 import { formatOvers, reconstructStateFromBalls } from '../engine/matchEngine.js';
+import { hasOverStarted } from '../engine/predictionScoring.js';
 import {
   getMatchById,
   getPlayersForMatch,
 } from './ball.service.js';
+import { getMatchLeaderboard } from './prediction.service.js';
 import {
   getCompetitionLeaderboard,
   getCompetitionStandings,
@@ -43,6 +45,33 @@ export const CRICKET_TOOL_DECLARATIONS = [
           type: 'STRING',
           description: 'Optional team filter: "Southern Strikers" or "Northern Capitals".',
         },
+      },
+    },
+  },
+  {
+    name: 'get_user_match_predictions',
+    description:
+      'Retrieve the authenticated user\'s persisted over predictions and scoring results for the active cycle (or a specified cycle/innings/over), along with current over lock status and prediction scoring rules.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        matchId: { type: 'STRING', description: 'Local match ID, defaults to active match.' },
+        cycleNumber: { type: 'INTEGER', description: 'Optional demo cycle number; defaults to active cycle.' },
+        innings: { type: 'INTEGER', description: 'Optional innings filter (1 or 2).' },
+        over: { type: 'INTEGER', description: 'Optional 0-based over index filter (0 = 1st over).' },
+      },
+    },
+  },
+  {
+    name: 'get_match_prediction_leaderboard',
+    description:
+      'Retrieve the cumulative match prediction leaderboard (leader, rankings, total points, prediction counts), look up a specific user\'s points, and explain how prediction points are calculated.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        matchId: { type: 'STRING', description: 'Local match ID, defaults to active match.' },
+        userName: { type: 'STRING', description: 'Optional user display name filter to check a specific user\'s points and rank.' },
+        limit: { type: 'INTEGER', description: 'Maximum leaderboard entries to return (1-25, default 10).' },
       },
     },
   },
@@ -334,9 +363,165 @@ async function getDemoTeamRoster({ matchId = 'demo', teamName } = {}) {
   };
 }
 
+const PREDICTION_SCORING_RULES = {
+  buckets: ['0-5', '6-10', '11+'],
+  exactPoints: 10,
+  adjacentPoints: 3,
+  missPoints: 0,
+  description:
+    'Fans predict runs for an upcoming over (0-5, 6-10, or 11+). Predictions lock once the over starts, one prediction per user per match/cycle/innings/over, and scoring awards 10 points for exact bucket, 3 points for adjacent bucket, or 0 otherwise.',
+};
+
+async function getUserMatchPredictionsTool(args = {}, context = {}) {
+  const userId = context.userId;
+  if (!userId) {
+    return {
+      found: false,
+      authenticated: false,
+      message: 'Authentication is required to inspect your personal predictions.',
+      scoringRules: PREDICTION_SCORING_RULES,
+    };
+  }
+
+  const targetMatchId = args.matchId || context.matchId || 'demo';
+  const loaded = await loadDemoMatchAndState(targetMatchId);
+  if (!loaded) {
+    return {
+      found: false,
+      message: `Local match "${targetMatchId}" was not found.`,
+      scoringRules: PREDICTION_SCORING_RULES,
+    };
+  }
+
+  const { balls, state } = loaded;
+  const activeCycle = state.cycleNumber ?? 1;
+  const targetCycle =
+    Number.isInteger(args.cycleNumber) && args.cycleNumber > 0 ? args.cycleNumber : activeCycle;
+
+  const where = {
+    matchId: targetMatchId,
+    userId,
+    cycleNumber: targetCycle,
+    ...(Number.isInteger(args.innings) ? { innings: args.innings } : {}),
+    ...(Number.isInteger(args.over) && args.over >= 0 ? { over: args.over } : {}),
+  };
+
+  const rows = await prisma.prediction.findMany({
+    where,
+    orderBy: [{ innings: 'asc' }, { over: 'asc' }],
+  });
+
+  const ballsPerOver = state.config?.ballsPerOver ?? 6;
+  const currentOverZeroBased = Math.floor((state.legalBalls ?? 0) / ballsPerOver);
+  const currentOverStarted = hasOverStarted(balls, state, state.innings, currentOverZeroBased);
+  const targetOverZeroBased = currentOverStarted
+    ? currentOverZeroBased + 1
+    : currentOverZeroBased;
+
+  const formattedPredictions = rows.map((p) => ({
+    id: p.id,
+    cycleNumber: p.cycleNumber,
+    innings: p.innings,
+    overZeroBased: p.over,
+    overNumber: p.over + 1,
+    bucket: p.bucket,
+    isScored: p.isScored,
+    points: p.points,
+    createdAt: p.createdAt,
+  }));
+
+  return {
+    found: true,
+    hasPredictions: formattedPredictions.length > 0,
+    matchId: targetMatchId,
+    activeCycle,
+    queriedCycle: targetCycle,
+    currentInnings: state.innings,
+    currentOverZeroBased,
+    currentOverNumber: currentOverZeroBased + 1,
+    nextOpenOverZeroBased: targetOverZeroBased,
+    nextOpenOverNumber: targetOverZeroBased + 1,
+    currentOverLocked: currentOverStarted,
+    matchStatus: state.status,
+    predictions: formattedPredictions,
+    scoringRules: PREDICTION_SCORING_RULES,
+    ...(formattedPredictions.length === 0
+      ? {
+          message: `You have not submitted any predictions for match "${targetMatchId}" (cycle ${targetCycle}${Number.isInteger(args.over) ? `, over ${args.over + 1}` : ''}).`,
+        }
+      : {}),
+  };
+}
+
+async function getMatchPredictionLeaderboardTool(args = {}, context = {}) {
+  const targetMatchId = args.matchId || context.matchId || 'demo';
+  const limit = Math.min(Math.max(Number(args.limit) || 10, 1), 25);
+
+  let ranked;
+  try {
+    ranked = await getMatchLeaderboard(targetMatchId);
+  } catch (err) {
+    if (err?.statusCode === 404) {
+      return {
+        found: false,
+        message: `Local match "${targetMatchId}" was not found.`,
+        scoringRules: PREDICTION_SCORING_RULES,
+      };
+    }
+    throw err;
+  }
+
+  const currentUserEntry = context.userId
+    ? ranked.find((entry) => entry.userId === context.userId) || null
+    : null;
+
+  const queryName = typeof args.userName === 'string' ? args.userName.trim().toLowerCase() : '';
+  const matchedUsers = queryName
+    ? ranked.filter((entry) => entry.name.toLowerCase().includes(queryName))
+    : null;
+
+  if (ranked.length === 0) {
+    return {
+      found: true,
+      hasEntries: false,
+      matchId: targetMatchId,
+      leader: null,
+      leaderboard: [],
+      currentUserEntry: null,
+      ...(queryName ? { matchedUsers: [], userFound: false } : {}),
+      scoringRules: PREDICTION_SCORING_RULES,
+      message: `No predictions have been recorded for match "${targetMatchId}" yet.`,
+    };
+  }
+
+  return {
+    found: true,
+    hasEntries: true,
+    matchId: targetMatchId,
+    totalParticipants: ranked.length,
+    leader: ranked[0],
+    leaderboard: ranked.slice(0, limit),
+    currentUserEntry,
+    ...(queryName
+      ? {
+          userQuery: args.userName,
+          userFound: matchedUsers.length > 0,
+          matchedUsers,
+          ...(matchedUsers.length === 0
+            ? { message: `No user matching "${args.userName}" was found on the leaderboard for "${targetMatchId}".` }
+            : {}),
+        }
+      : {}),
+    scoringRules: PREDICTION_SCORING_RULES,
+  };
+}
+
 const TOOL_HANDLERS = {
   get_demo_live_match_state: (args) => getDemoLiveMatchState(args),
   get_demo_team_roster: (args) => getDemoTeamRoster(args),
+  get_user_match_predictions: (args, context) => getUserMatchPredictionsTool(args, context),
+  get_match_prediction_leaderboard: (args, context) =>
+    getMatchPredictionLeaderboardTool(args, context),
   search_cricket_matches: (args) => searchMatches(args),
   get_match_details: (args) => getMatchDetails(args.matchId),
   get_match_scorecard: (args) => getMatchScorecard(args.matchId),
@@ -351,14 +536,14 @@ const TOOL_HANDLERS = {
 };
 
 /**
- * Executes an allowlisted cricket tool with validated arguments.
+ * Executes an allowlisted cricket tool with validated arguments and trusted server context.
  */
-export async function executeCricketTool(name, args = {}) {
+export async function executeCricketTool(name, args = {}, context = {}) {
   const handler = TOOL_HANDLERS[name];
   if (!handler) {
     const err = new Error(`Tool "${name}" is not allowlisted.`);
     err.code = 'TOOL_NOT_ALLOWED';
     throw err;
   }
-  return handler(args);
+  return handler(args, context);
 }

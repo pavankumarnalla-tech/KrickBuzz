@@ -11,6 +11,7 @@ import {
   stopDemoSimulator,
 } from '../engine/matchSimulator.js';
 import { formatActorWithStats } from '../services/cricketTools.service.js';
+import { getInningsSummariesForMatch } from '../services/inningsSummary.service.js';
 
 export const getMatchSnapshot = asyncHandler(async (req, res) => {
   const { id } = req.params;
@@ -33,6 +34,7 @@ export const getMatchSnapshot = asyncHandler(async (req, res) => {
   };
 
   const state = reconstructStateFromBalls(balls, id, {}, rosters);
+  const inningsSummaries = await getInningsSummariesForMatch(id, state.cycleNumber ?? 1);
   const playerById = new Map(players.map((p) => [p.id, p]));
 
   const currentActors = {
@@ -69,11 +71,14 @@ export const getMatchSnapshot = asyncHandler(async (req, res) => {
       lastSeq: state.lastSeq,
       target: state.target,
       status: state.status,
+      currentRunRate: state.currentRunRate ?? 0,
+      requiredRunRate: state.requiredRunRate ?? null,
       innings1Summary: state.innings1Summary,
       innings2Summary: state.innings2Summary,
     },
     currentActors,
     balls,
+    inningsSummaries,
   });
 });
 

@@ -30,4 +30,7 @@ export const env = {
   cricketApiBaseUrl: (process.env.CRICKET_API_BASE_URL || 'https://opencricketapi.com').replace(/\/$/, ''),
   cricketApiPlan: (process.env.CRICKET_API_PLAN || 'starter').toLowerCase(),
   cricketApiTimeoutMs: Number(process.env.CRICKET_API_TIMEOUT_MS) || 12000,
+  redisUrl: process.env.REDIS_URL || '',
+  redisChannelPrefix: process.env.REDIS_CHANNEL_PREFIX || 'krikbuzz',
+  simulatorLockTtlMs: Math.max(Number(process.env.SIMULATOR_LOCK_TTL_MS) || 15000, 3000),
 };

@@ -11,11 +11,13 @@ function resolveWsBaseUrl() {
 
 export function useMatchWebSocket({
   matchId,
+  token,
   initialSeq = 0,
   enabled = true,
   onBall,
   onChat,
   onCommentary,
+  onInningsSummary,
   onReconnect,
 }) {
   const [connectionStatus, setConnectionStatus] = useState(
@@ -26,6 +28,7 @@ export function useMatchWebSocket({
   const onBallRef = useRef(onBall);
   const onChatRef = useRef(onChat);
   const onCommentaryRef = useRef(onCommentary);
+  const onInningsSummaryRef = useRef(onInningsSummary);
   const onReconnectRef = useRef(onReconnect);
   const retryCountRef = useRef(0);
 
@@ -42,6 +45,10 @@ export function useMatchWebSocket({
   }, [onCommentary]);
 
   useEffect(() => {
+    onInningsSummaryRef.current = onInningsSummary;
+  }, [onInningsSummary]);
+
+  useEffect(() => {
     onReconnectRef.current = onReconnect;
   }, [onReconnect]);
 
@@ -52,7 +59,7 @@ export function useMatchWebSocket({
   }, [initialSeq]);
 
   useEffect(() => {
-    if (!enabled || !matchId) {
+    if (!enabled || !matchId || !token) {
       setConnectionStatus('DISCONNECTED');
       return undefined;
     }
@@ -68,7 +75,7 @@ export function useMatchWebSocket({
       const wsUrl = `${wsBase}/ws?matchId=${encodeURIComponent(matchId)}&since=${lastSeqRef.current}`;
 
       setConnectionStatus('RECONNECTING');
-      socket = new WebSocket(wsUrl);
+      socket = new WebSocket(wsUrl, ['krikbuzz-ws', token]);
 
       socket.onopen = () => {
         if (isUnmounted) {
@@ -96,6 +103,8 @@ export function useMatchWebSocket({
             onChatRef.current?.(data);
           } else if (data?.type === 'commentary' && data.id) {
             onCommentaryRef.current?.(data);
+          } else if (data?.type === 'innings_summary' && data.id) {
+            onInningsSummaryRef.current?.(data);
           }
         } catch {
           // Ignore malformed payloads safely
@@ -134,7 +143,7 @@ export function useMatchWebSocket({
       }
       setConnectionStatus('DISCONNECTED');
     };
-  }, [matchId, enabled]);
+  }, [matchId, enabled, token]);
 
   return { connectionStatus };
 }

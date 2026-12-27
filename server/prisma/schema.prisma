@@ -43,16 +43,19 @@ model Match {
   teamB        String
   status       String        @default("UPCOMING")
   source       String        @default("SIMULATOR")
-  externalId   String?
-  isSimulated  Boolean       @default(true)
-  createdAt    DateTime      @default(now())
+  externalId       String?
+  isSimulated      Boolean       @default(true)
+  simulatorEpoch   Int           @default(0)
+  simulatorOwner   String?
+  createdAt        DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
   balls        Ball[]
   predictions  Prediction[]
   chatMessages ChatMessage[]
   commentaries Commentary[]
-  askMessages  AskMessage[]
-  players      Player[]
+  askMessages      AskMessage[]
+  players          Player[]
+  inningsSummaries InningsSummary[]
 
   @@unique([source, externalId])
 }
@@ -86,8 +89,9 @@ model Ball {
   nonStrikerId      String?
   bowlerId          String?
   dismissedPlayerId String?
-  createdAt         DateTime @default(now())
-  match             Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  createdAt         DateTime    @default(now())
+  match             Match       @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  commentary        Commentary?
 
   @@unique([matchId, seq])
   @@index([matchId])
@@ -128,11 +132,13 @@ model ChatMessage {
 model Commentary {
   id        String   @id @default(uuid())
   matchId   String
+  ballId    String?  @unique
   overRef   String
   text      String
   isAi      Boolean  @default(false)
   createdAt DateTime @default(now())
   match     Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  ball      Ball?    @relation(fields: [ballId], references: [id], onDelete: SetNull)
 
   @@index([matchId, createdAt])
 }
@@ -148,6 +154,21 @@ model AskMessage {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, matchId, createdAt])
+}
+
+model InningsSummary {
+  id          String   @id @default(uuid())
+  matchId     String
+  cycleNumber Int      @default(1)
+  innings     Int
+  summary     String
+  highlights  Json
+  provider    String   @default("groq")
+  createdAt   DateTime @default(now())
+  match       Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@unique([matchId, cycleNumber, innings])
+  @@index([matchId, cycleNumber])
 }
 
 model ExternalApiCache {
