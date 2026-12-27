@@ -46,30 +46,17 @@ test('Commentary WS single-object payload wrapped in array merges and deduplicat
   assert.equal(afterDuplicate.length, 2);
 });
 
-test('RealMatchesPage wraps single WS/HTTP chat and commentary items in arrays', () => {
-  const src = fs.readFileSync(path.join(clientSrcDir, 'pages/RealMatchesPage.jsx'), 'utf8');
-  assert.match(src, /mergeChatMessagesDeduplicated\(prev,\s*\[msg\]\)/);
-  assert.match(src, /mergeChatMessagesDeduplicated\(prev,\s*\[data\.message\]\)/);
-  assert.match(src, /mergeCommentariesDeduplicated\(prev,\s*\[item\]\)/);
+test('MatchDemoPage wraps single WS/HTTP chat and commentary items in arrays', () => {
+  const src = fs.readFileSync(path.join(clientSrcDir, 'pages/MatchDemoPage.jsx'), 'utf8');
+  assert.match(src, /mergeChatMessagesDeduplicated\(prev,\s*\[chatMsg\]\)/);
+  assert.match(src, /mergeChatMessagesDeduplicated\(prev,\s*\[res\.message\]\)/);
+  assert.match(src, /mergeCommentariesDeduplicated\(prev,\s*\[commentary\]\)/);
 });
 
-test('PredictionsPanel preserves over copy and shows winner copy when logged out', () => {
+test('PredictionsPanel shows over prediction copy when logged out', () => {
   const src = fs.readFileSync(
     path.join(clientSrcDir, 'components/match/PredictionsPanel.jsx'),
     'utf8'
   );
-  assert.match(src, /Sign in to submit match winner predictions/);
   assert.match(src, /Sign in to submit over predictions/);
-});
-
-test('realMatchService configures 25s timeout without changing api.js 10s default', () => {
-  const realMatchSrc = fs.readFileSync(
-    path.join(clientSrcDir, 'services/realMatchService.js'),
-    'utf8'
-  );
-  const apiSrc = fs.readFileSync(path.join(clientSrcDir, 'services/api.js'), 'utf8');
-
-  assert.match(realMatchSrc, /REAL_MATCH_TIMEOUT_MS\s*=\s*25000/);
-  assert.match(realMatchSrc, /timeout:\s*REAL_MATCH_TIMEOUT_MS/);
-  assert.match(apiSrc, /timeout:\s*10000/);
 });

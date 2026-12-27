@@ -4,11 +4,6 @@ import Button from '../components/ui/Button';
 import Loading from '../components/common/Loading';
 import ErrorState from '../components/common/ErrorState';
 import { fetchMatchSnapshot } from '../services/matchService';
-import {
-  fetchLeaderboard,
-  fetchMyPredictions,
-  submitPrediction,
-} from '../services/predictionService';
 import { fetchChatHistory, sendChatMessage } from '../services/chatService';
 import {
   askMatch,
@@ -21,8 +16,6 @@ import { useMatchWebSocket } from '../hooks/useMatchWebSocket';
 import ChatPanel from '../components/match/ChatPanel';
 import CommentaryPanel from '../components/match/CommentaryPanel';
 import AskMatchPanel from '../components/match/AskMatchPanel';
-import PredictionsPanel from '../components/match/PredictionsPanel';
-import LeaderboardPanel from '../components/match/LeaderboardPanel';
 import {
   applyBallToScoreboard,
   mergeBallsDeduplicated,
@@ -95,14 +88,6 @@ export default function MatchDemoPage() {
   const [commentaries, setCommentaries] = useState([]);
   const [commLoading, setCommLoading] = useState(false);
   const [commError, setCommError] = useState('');
-
-  const [myPredictions, setMyPredictions] = useState([]);
-  const [predLoading, setPredLoading] = useState(false);
-  const [predError, setPredError] = useState('');
-
-  const [leaderboard, setLeaderboard] = useState([]);
-  const [lbLoading, setLbLoading] = useState(false);
-  const [lbError, setLbError] = useState('');
 
   const askStorageKey = user?.id ? `krikbuzz_ask_history:${user.id}:demo` : null;
   const [askHistory, setAskHistory] = useState([]);
@@ -182,29 +167,6 @@ export default function MatchDemoPage() {
     }
   }, []);
 
-  const loadPredictionsAndLeaderboard = useCallback(async () => {
-    setPredLoading(true);
-    setPredError('');
-    setLbLoading(true);
-    setLbError('');
-    try {
-      const [predRes, lbRes] = await Promise.all([
-        fetchMyPredictions('demo'),
-        fetchLeaderboard('demo'),
-      ]);
-      setMyPredictions(predRes.predictions || []);
-      setLeaderboard(lbRes.leaderboard || []);
-    } catch (err) {
-      const msg =
-        err?.response?.data?.message || err?.message || 'Failed to load predictions.';
-      setPredError(msg);
-      setLbError(msg);
-    } finally {
-      setPredLoading(false);
-      setLbLoading(false);
-    }
-  }, []);
-
   const loadSnapshot = useCallback(async () => {
     setLoading(true);
     setError('');
@@ -217,7 +179,6 @@ export default function MatchDemoPage() {
       loadChatHistory();
       loadCommentaries();
       loadAskHistory();
-      loadPredictionsAndLeaderboard();
     } catch (err) {
       setError(
         err?.response?.data?.message ||
@@ -227,12 +188,7 @@ export default function MatchDemoPage() {
     } finally {
       setLoading(false);
     }
-  }, [
-    loadChatHistory,
-    loadCommentaries,
-    loadAskHistory,
-    loadPredictionsAndLeaderboard,
-  ]);
+  }, [loadChatHistory, loadCommentaries, loadAskHistory]);
 
   useEffect(() => {
     loadSnapshot();
@@ -243,22 +199,8 @@ export default function MatchDemoPage() {
       setScoreboard((prev) => (prev ? applyBallToScoreboard(prev, ball) : prev));
       setBalls((prev) => mergeBallsDeduplicated(prev, [ball]));
       refreshCurrentActors();
-      if (ball?.isLegal && ball?.ballNumber === 6) {
-        loadPredictionsAndLeaderboard();
-      }
     },
-    [refreshCurrentActors, loadPredictionsAndLeaderboard]
-  );
-
-  const handleSubmitPrediction = useCallback(
-    async ({ innings, over, bucket }) => {
-      const res = await submitPrediction('demo', { innings, over, bucket });
-      if (res?.prediction) {
-        setMyPredictions((prev) => [...prev, res.prediction]);
-      }
-      loadPredictionsAndLeaderboard();
-    },
-    [loadPredictionsAndLeaderboard]
+    [refreshCurrentActors]
   );
 
   const handleIncomingChat = useCallback((chatMsg) => {
@@ -589,24 +531,6 @@ export default function MatchDemoPage() {
                 </div>
               </div>
             </div>
-          </div>
-
-          {/* Demo Over Predictions & Leaderboard */}
-          <div className="order-6 lg:order-none min-w-0 grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <PredictionsPanel
-              scoreboard={scoreboard}
-              balls={balls}
-              predictions={myPredictions}
-              loading={predLoading}
-              error={predError}
-              onSubmit={handleSubmitPrediction}
-            />
-            <LeaderboardPanel
-              leaderboard={leaderboard}
-              loading={lbLoading}
-              error={lbError}
-              onRefresh={loadPredictionsAndLeaderboard}
-            />
           </div>
 
           {/* AI Commentary & Ask the Match */}

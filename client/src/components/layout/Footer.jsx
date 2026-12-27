@@ -48,8 +48,8 @@ export default function Footer() {
             <Link to="/match/demo" className="hover:text-white transition-colors">
               Live Match Demo
             </Link>
-            <Link to="/real-matches" className="hover:text-white transition-colors">
-              Real Matches
+            <Link to="/predictions" className="hover:text-white transition-colors">
+              Predictions
             </Link>
 
             {authState === 'guest' && (

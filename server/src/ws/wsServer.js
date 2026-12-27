@@ -99,60 +99,6 @@ export function broadcastCommentary(commentary) {
   }
 }
 
-/**
- * Broadcasts fresh Highlightly real-match data to clients subscribed to `real:<matchId>`.
- * Never connects to the demo simulator or generates fictional deliveries.
- */
-export function broadcastRealMatchUpdate(matchId, payloadData) {
-  if (!matchId) return;
-  const channelId = `real:${matchId}`;
-  const clients = matchSubscriptions.get(channelId);
-  if (!clients || clients.size === 0) return;
-
-  const payload = JSON.stringify({
-    type: 'real_match_update',
-    matchId: String(matchId),
-    provider: 'Highlightly',
-    providerUpdatedAt: payloadData.lastUpdatedAt || new Date().toISOString(),
-    match: payloadData.match || payloadData,
-  });
-
-  for (const client of clients) {
-    if (client.ws.readyState === WebSocket.OPEN) {
-      client.ws.send(payload);
-    }
-  }
-}
-
-/**
- * Broadcasts a published delayed Highlightly snapshot to clients subscribed to `real:<matchId>`.
- */
-export function broadcastDelayedRealMatchUpdate(matchId, payloadData) {
-  if (!matchId) return;
-  const channelId = `real:${matchId}`;
-  const clients = matchSubscriptions.get(channelId);
-  if (!clients || clients.size === 0) return;
-
-  const payload = JSON.stringify({
-    type: 'delayed_real_match_update',
-    matchId: String(matchId),
-    provider: 'Highlightly',
-    delayed: true,
-    snapshotId: payloadData.snapshotId || null,
-    observedAt: payloadData.observedAt || null,
-    releaseAt: payloadData.releaseAt || null,
-    publishedAt: payloadData.publishedAt || new Date().toISOString(),
-    delayMs: payloadData.delayMs ?? 300000,
-    match: payloadData.match || payloadData,
-  });
-
-  for (const client of clients) {
-    if (client.ws.readyState === WebSocket.OPEN) {
-      client.ws.send(payload);
-    }
-  }
-}
-
 export function initWebSocketServer(httpServer) {
   if (wssInstance) {
     return wssInstance;
@@ -193,28 +139,24 @@ export function initWebSocketServer(httpServer) {
       return;
     }
 
-    const isRealChannel = matchId.startsWith('real:');
     let match = null;
-
-    if (!isRealChannel) {
-      try {
-        match = await getMatchById(matchId);
-      } catch (err) {
-        console.error('[WebSocket] Error validating matchId:', err.message);
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: 'error', message: 'Unable to verify match.' }));
-        }
-        ws.close(1011, 'Server error');
-        return;
+    try {
+      match = await getMatchById(matchId);
+    } catch (err) {
+      console.error('[WebSocket] Error validating matchId:', err.message);
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'error', message: 'Unable to verify match.' }));
       }
+      ws.close(1011, 'Server error');
+      return;
+    }
 
-      if (!match) {
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: 'error', message: `Match "${matchId}" does not exist.` }));
-        }
-        ws.close(1008, 'Unknown matchId');
-        return;
+    if (!match) {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'error', message: `Match "${matchId}" does not exist.` }));
       }
+      ws.close(1008, 'Unknown matchId');
+      return;
     }
 
     if (ws.readyState !== WebSocket.OPEN) {
@@ -248,18 +190,16 @@ export function initWebSocketServer(httpServer) {
     ws.on('error', () => removeClient(client));
 
     try {
-      if (!isRealChannel) {
-        const replayBalls = await getBallsForMatchSince(matchId, since);
-        for (const ball of replayBalls) {
-          if (ws.readyState !== WebSocket.OPEN) break;
-          sendBallToClient(client, ball);
-        }
+      const replayBalls = await getBallsForMatchSince(matchId, since);
+      for (const ball of replayBalls) {
+        if (ws.readyState !== WebSocket.OPEN) break;
+        sendBallToClient(client, ball);
+      }
 
-        client.buffer.sort((a, b) => a.seq - b.seq);
-        for (const bufferedBall of client.buffer) {
-          if (ws.readyState !== WebSocket.OPEN) break;
-          sendBallToClient(client, bufferedBall);
-        }
+      client.buffer.sort((a, b) => a.seq - b.seq);
+      for (const bufferedBall of client.buffer) {
+        if (ws.readyState !== WebSocket.OPEN) break;
+        sendBallToClient(client, bufferedBall);
       }
       client.buffer = [];
       client.isReplaying = false;

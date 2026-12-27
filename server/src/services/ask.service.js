@@ -61,27 +61,6 @@ function buildSystemInstruction(match, matchContext) {
   const activeTeamA = matchContext?.teamA || match.teamA;
   const activeTeamB = matchContext?.teamB || match.teamB;
   const activeBattingTeam = matchContext?.battingTeam || null;
-  const isRealMatch = match.id.startsWith('real:') || match.source === 'HIGHLIGHTLY';
-
-  if (isRealMatch) {
-    return [
-      'You are Krikbuzz Live AI — an intelligent, conversational cricket assistant.',
-      '',
-      'ACTIVE VIEWPORT CONTEXT (REAL MATCH):',
-      `- The user is viewing a REAL cricket match: matchId="${match.id}": "${activeTitle}" (${activeTeamA} vs ${activeTeamB}).`,
-      '',
-      'CAPABILITIES & DATA SOURCES:',
-      '1. General Cricket Knowledge: Answer rules, tactics, formats, player roles, strategies, and general cricket questions naturally.',
-      `2. Selected Real Match (Highlightly API, matchId="${match.id}"): Whenever the user asks about this match's live/final score, status, venue, league, players, best batsmen/bowlers, squad, or statistics, ALWAYS call get_highlightly_match_context with matchId="${match.id}".`,
-      '3. Historical Cricket Data (OpenCricket API): For broader historical player/team/competition lookups outside this match, you may use OpenCricket tools.',
-      '',
-      'STRICT ISOLATION & ACCURACY RULES:',
-      '- NEVER call get_demo_live_match_state or get_demo_team_roster for this real match. Do NOT mix simulated demo data with real match data.',
-      '- Highlightly does NOT provide ball-by-ball deliveries. If asked for ball-by-ball commentary or unavailable stats, state honestly that it is unavailable from the provider.',
-      '- Never fabricate scores, playing XIs, player stats, or match results.',
-      '- Use conversation history naturally to resolve follow-up questions and pronouns.',
-    ].join('\n');
-  }
 
   return [
     'You are Krikbuzz Live AI — an intelligent, conversational cricket assistant.',

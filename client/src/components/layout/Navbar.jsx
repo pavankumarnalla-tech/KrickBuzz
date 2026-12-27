@@ -7,7 +7,7 @@ import { useAuth } from '../../context/AuthContext';
 const NAV_LINKS = [
   { label: 'Home', to: '/' },
   { label: 'Live Match', to: '/match/demo' },
-  { label: 'Real Matches', to: '/real-matches' },
+  { label: 'Predictions', to: '/predictions' },
 ];
 
 export default function Navbar() {
@@ -116,6 +116,35 @@ export default function Navbar() {
         </button>
       </nav>
 
+      {/* Mobile 1-tap quick navigation bar */}
+      <div
+        aria-label="Mobile quick navigation"
+        className="flex md:hidden items-center justify-around gap-1 border-t border-zinc-800/70 bg-[#0b0f0d] px-2 py-1"
+      >
+        {NAV_LINKS.map((item) => (
+          <NavLink
+            key={`mobile-bar-${item.label}`}
+            to={item.to}
+            end={item.to === '/'}
+            onClick={() => {
+              setMobileOpen(false);
+              if (item.to === '/') {
+                window.scrollTo({ top: 0, left: 0, behavior: 'smooth' });
+              }
+            }}
+            className={({ isActive }) =>
+              `min-h-[40px] flex-1 flex items-center justify-center rounded-md px-2 text-xs font-medium whitespace-nowrap transition-colors ${
+                isActive
+                  ? 'bg-zinc-900 text-white'
+                  : 'text-zinc-300 hover:bg-zinc-900/60 hover:text-white'
+              }`
+            }
+          >
+            {item.label}
+          </NavLink>
+        ))}
+      </div>
+
       {/* Mobile Drawer */}
       {mobileOpen && (
         <div
@@ -145,7 +174,7 @@ export default function Navbar() {
                     }
                   }}
                   className={({ isActive }) =>
-                    `rounded-md px-3 py-2 text-sm font-medium ${
+                    `min-h-[44px] flex items-center rounded-md px-3 py-2.5 text-sm font-medium ${
                       isActive ? 'bg-zinc-900 text-white' : 'text-zinc-300 hover:bg-zinc-900 hover:text-white'
                     }`
                   }

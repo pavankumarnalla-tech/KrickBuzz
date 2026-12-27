@@ -5,9 +5,6 @@ import {
   getPlayersForMatch,
 } from './ball.service.js';
 import {
-  getDelayedRealMatchView,
-} from './highlightly.service.js';
-import {
   getCompetitionLeaderboard,
   getCompetitionStandings,
   getMatchDetails,
@@ -47,21 +44,6 @@ export const CRICKET_TOOL_DECLARATIONS = [
           description: 'Optional team filter: "Southern Strikers" or "Northern Capitals".',
         },
       },
-    },
-  },
-  {
-    name: 'get_highlightly_match_context',
-    description:
-      'Retrieve real-world cricket match details, live/final scores, overs, status, venue, best batsmen, best bowlers, squad, and statistics from Highlightly API for a real match (matchId like "real:3742" or "3742"). Use this for all questions about a selected Highlightly real match. Never use demo tools for real matches.',
-    parameters: {
-      type: 'OBJECT',
-      properties: {
-        matchId: {
-          type: 'STRING',
-          description: 'Real match ID, either "real:<id>" or "<id>".',
-        },
-      },
-      required: ['matchId'],
     },
   },
   {
@@ -332,104 +314,9 @@ async function getDemoTeamRoster({ matchId = 'demo', teamName } = {}) {
   };
 }
 
-async function getHighlightlyMatchContext({ matchId } = {}) {
-  const rawId = String(matchId || '').trim();
-  const externalId = rawId.startsWith('real:') ? rawId.slice(5) : rawId;
-  if (!externalId) {
-    return {
-      found: false,
-      source: 'Highlightly Cricket API',
-      message: 'A valid real match ID is required.',
-    };
-  }
-
-  try {
-    const details = await getDelayedRealMatchView(externalId);
-    if (!details.available || !details.match) {
-      return {
-        found: false,
-        waitingForDelayedFeed: true,
-        delayed: true,
-        nextReleaseAt: details.nextReleaseAt || null,
-        source: 'Highlightly Cricket API (5-Minute Delayed Feed)',
-        message:
-          'No 5-minute delayed score snapshot has been published for this match yet. Unpublished live scores are withheld.',
-      };
-    }
-
-    const m = details.match;
-    const compactBestBatsmen = Array.isArray(m.bestBatsmen)
-      ? m.bestBatsmen.map((group) => ({
-          team: group.team?.name || group.teamName || null,
-          players: (group.players || []).slice(0, 3).map((p) => ({
-            name: p.name,
-            runs: p.statistics?.runs ?? null,
-            strikeRate: p.statistics?.battingStrikeRate ?? null,
-          })),
-        }))
-      : [];
-    const compactBestBowlers = Array.isArray(m.bestBowlers)
-      ? m.bestBowlers.map((group) => ({
-          team: group.team?.name || group.teamName || null,
-          players: (group.players || []).slice(0, 3).map((p) => ({
-            name: p.name,
-            wickets: p.statistics?.wickets ?? null,
-            economy: p.statistics?.economy ?? null,
-          })),
-        }))
-      : [];
-    const compactSquad = Array.isArray(m.squad)
-      ? m.squad.map((group) => ({
-          team: group.team?.name || group.teamName || null,
-          players: (group.players || []).slice(0, 15).map((p) => p.name).filter(Boolean),
-        }))
-      : [];
-
-    return {
-      found: true,
-      source: 'Highlightly Cricket API (5-Minute Delayed Feed)',
-      dataType: 'real_delayed',
-      delayed: true,
-      isFictionalMatch: false,
-      observedAt: details.observedAt,
-      publishedAt: details.publishedAt,
-      match: {
-        internalMatchId: `real:${m.id}`,
-        id: m.id,
-        format: m.format,
-        startDate: m.startDate,
-        startTime: m.startTime,
-        venue: m.venue,
-        league: m.league ? { id: m.league.id, name: m.league.name, season: m.league.season } : null,
-        homeTeam: m.homeTeam
-          ? { id: m.homeTeam.id, name: m.homeTeam.name, abbreviation: m.homeTeam.abbreviation }
-          : null,
-        awayTeam: m.awayTeam
-          ? { id: m.awayTeam.id, name: m.awayTeam.name, abbreviation: m.awayTeam.abbreviation }
-          : null,
-        state: m.state,
-        bestBatsmen: compactBestBatsmen,
-        bestBowlers: compactBestBowlers,
-        squad: compactSquad,
-      },
-      limitations: {
-        ballByBallAvailable: false,
-        note: 'Highlightly provides 5-minute delayed match state snapshots, summary scores, best batsmen/bowlers, and squad, not ball-by-ball deliveries.',
-      },
-    };
-  } catch (err) {
-    return {
-      found: false,
-      source: 'Highlightly Cricket API',
-      message: err?.message || 'Unable to load Highlightly match details.',
-    };
-  }
-}
-
 const TOOL_HANDLERS = {
   get_demo_live_match_state: (args) => getDemoLiveMatchState(args),
   get_demo_team_roster: (args) => getDemoTeamRoster(args),
-  get_highlightly_match_context: (args) => getHighlightlyMatchContext(args),
   search_cricket_matches: (args) => searchMatches(args),
   get_match_details: (args) => getMatchDetails(args.matchId),
   get_match_scorecard: (args) => getMatchScorecard(args.matchId),

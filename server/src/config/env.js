@@ -30,24 +30,4 @@ export const env = {
   cricketApiBaseUrl: (process.env.CRICKET_API_BASE_URL || 'https://opencricketapi.com').replace(/\/$/, ''),
   cricketApiPlan: (process.env.CRICKET_API_PLAN || 'starter').toLowerCase(),
   cricketApiTimeoutMs: Number(process.env.CRICKET_API_TIMEOUT_MS) || 12000,
-  highlightlyBaseUrl: (process.env.HIGHLIGHTLY_BASE_URL || 'https://cricket.highlightly.net').replace(/\/$/, ''),
-  highlightlyTimeoutMs: Number(process.env.HIGHLIGHTLY_TIMEOUT_MS) || 10000,
-  highlightlyDailyReserve: Math.max(Number(process.env.HIGHLIGHTLY_DAILY_RESERVE ?? 20), 0),
-  highlightlyMinPollIntervalMs: Math.max(
-    Number(process.env.HIGHLIGHTLY_MIN_POLL_INTERVAL_MS ?? 180000),
-    60000
-  ),
-  highlightlySchedulerTickMs: Math.max(
-    Number(process.env.HIGHLIGHTLY_SCHEDULER_TICK_MS ?? 30000),
-    5000
-  ),
-  highlightlySchedulerEnabled: process.env.HIGHLIGHTLY_SCHEDULER_ENABLED !== 'false',
-  highlightlyPlaybackDelayMs: Math.max(
-    Number(process.env.HIGHLIGHTLY_PLAYBACK_DELAY_MS ?? 300000),
-    0
-  ),
-  highlightlyPlaybackTickMs: Math.max(
-    Number(process.env.HIGHLIGHTLY_PLAYBACK_TICK_MS ?? 10000),
-    2000
-  ),
 };

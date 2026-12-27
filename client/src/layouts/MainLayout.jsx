@@ -3,7 +3,7 @@ import { useLocation } from 'react-router-dom';
 import Navbar from '../components/layout/Navbar';
 import Footer from '../components/layout/Footer';
 
-const SPLIT_SCROLL_ROUTES = ['/match/demo', '/real-matches'];
+const SPLIT_SCROLL_ROUTES = ['/match/demo'];
 
 export default function MainLayout({ children }) {
   const { pathname } = useLocation();

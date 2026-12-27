@@ -15,7 +15,7 @@ import { useAuth } from '../context/AuthContext';
 
 export function getSecondaryHeroCta(isAuthenticated) {
   return isAuthenticated
-    ? { label: 'Explore Real Matches', to: '/real-matches' }
+    ? { label: 'Explore Predictions', to: '/predictions' }
     : { label: 'Join the Community', to: '/signup' };
 }
 
@@ -87,9 +87,11 @@ export default function LandingPage() {
                   Explore Live Match
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />
                 </Button>
-                <Button to={secondaryCta.to} variant="secondary" size="lg">
-                  {secondaryCta.label}
-                </Button>
+                {secondaryCta && (
+                  <Button to={secondaryCta.to} variant="secondary" size="lg">
+                    {secondaryCta.label}
+                  </Button>
+                )}
               </div>
             </div>
 
