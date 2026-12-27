@@ -5,8 +5,17 @@ import { startDemoSimulator, stopDemoSimulator } from './engine/matchSimulator.j
 import { initAiModeration } from './services/moderation.service.js';
 import { closeWebSocketServer, initWebSocketServer } from './ws/wsServer.js';
 
+async function warmPrismaConnection() {
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+  } catch (err) {
+    console.warn('[Startup] Prisma warmup failed (will retry lazily on first query):', err.message);
+  }
+}
+
 const server = app.listen(env.port, () => {
   console.log(`Krikbuzz Live server listening on http://localhost:${env.port} (${env.nodeEnv})`);
+  warmPrismaConnection();
   initAiModeration();
   startDemoSimulator({ intervalMs: 3000 });
 });

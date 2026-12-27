@@ -12,6 +12,7 @@ import {
 import { getMatchChat, postMatchChat } from '../controllers/chat.controller.js';
 import {
   askMatch,
+  askMatchStream,
   clearAskConversation,
   getAskConversation,
   getCommentaries,
@@ -31,6 +32,7 @@ router.get('/:id/chat', getMatchChat);
 router.post('/:id/chat', authenticate, chatRateLimit, postMatchChat);
 router.get('/:id/commentaries', getCommentaries);
 router.post('/:id/ask', authenticate, askMatch);
+router.post('/:id/ask/stream', authenticate, askMatchStream);
 router.get('/:id/ask/history', authenticate, getAskConversation);
 router.delete('/:id/ask/history', authenticate, clearAskConversation);
 

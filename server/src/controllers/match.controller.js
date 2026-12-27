@@ -1,6 +1,6 @@
 import { asyncHandler } from '../utils/asyncHandler.js';
 import {
-  getBallsForMatch,
+  getActiveCycleBallsForMatch,
   getMatchById,
   getPlayersForMatch,
 } from '../services/ball.service.js';
@@ -14,7 +14,11 @@ import { formatActorWithStats } from '../services/cricketTools.service.js';
 
 export const getMatchSnapshot = asyncHandler(async (req, res) => {
   const { id } = req.params;
-  const match = await getMatchById(id);
+  const [match, balls, players] = await Promise.all([
+    getMatchById(id),
+    getActiveCycleBallsForMatch(id),
+    getPlayersForMatch(id),
+  ]);
 
   if (!match) {
     return res.status(404).json({
@@ -22,11 +26,6 @@ export const getMatchSnapshot = asyncHandler(async (req, res) => {
       message: `Match "${id}" does not exist.`,
     });
   }
-
-  const [balls, players] = await Promise.all([
-    getBallsForMatch(id),
-    getPlayersForMatch(id),
-  ]);
 
   const rosters = {
     teamAPlayers: players.filter((p) => p.teamName === match.teamA),

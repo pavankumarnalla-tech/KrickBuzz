@@ -1,6 +1,6 @@
+import { prisma } from '../config/prisma.js';
 import { formatOvers, reconstructStateFromBalls } from '../engine/matchEngine.js';
 import {
-  getBallsForMatch,
   getMatchById,
   getPlayersForMatch,
 } from './ball.service.js';
@@ -200,15 +200,26 @@ export function formatActorWithStats(player, rawStat) {
 
 async function loadDemoMatchAndState(matchId = 'demo') {
   const safeId = typeof matchId === 'string' && matchId.trim() ? matchId.trim() : 'demo';
-  const match = await getMatchById(safeId);
+
+  const [match, players, latestBall] = await Promise.all([
+    getMatchById(safeId),
+    getPlayersForMatch(safeId),
+    prisma.ball.findFirst({
+      where: { matchId: safeId },
+      orderBy: { seq: 'desc' },
+      select: { cycleNumber: true },
+    }),
+  ]);
+
   if (!match) {
     return null;
   }
 
-  const [balls, players] = await Promise.all([
-    getBallsForMatch(safeId),
-    getPlayersForMatch(safeId),
-  ]);
+  const activeCycle = latestBall?.cycleNumber ?? 1;
+  const balls = await prisma.ball.findMany({
+    where: { matchId: safeId, cycleNumber: activeCycle },
+    orderBy: { seq: 'asc' },
+  });
 
   const rosters = {
     teamAPlayers: players.filter((p) => p.teamName === match.teamA),
@@ -247,6 +258,13 @@ async function getDemoLiveMatchState({ matchId = 'demo' } = {}) {
     state.playerStats[state.bowlerId]
   );
 
+  const runsRequired =
+    state.innings === 2 && state.target != null
+      ? Math.max(state.target - state.runs, 0)
+      : null;
+
+  const currentInningsBalls = balls.filter((b) => b.innings === state.innings);
+
   return {
     found: true,
     source: 'Krikbuzz Live Demo Simulator (Simulated & Fictional Players)',
@@ -260,24 +278,26 @@ async function getDemoLiveMatchState({ matchId = 'demo' } = {}) {
       status: state.status,
     },
     scoreboard: {
+      currentInnings: state.innings,
       innings: state.innings,
       battingTeam: state.innings === 2 ? match.teamB : match.teamA,
       bowlingTeam: state.innings === 2 ? match.teamA : match.teamB,
+      currentScore: `${state.runs}/${state.wickets}`,
       runs: state.runs,
       wickets: state.wickets,
       overs,
       extras: state.extras,
       target: state.target,
-      innings1Summary: state.innings1Summary,
-      innings2Summary: state.innings2Summary,
-      totalDeliveries: balls.length,
+      runsRequired,
+      completedFirstInningsSummary: state.innings === 2 ? state.innings1Summary : null,
+      totalDeliveriesInCurrentInnings: currentInningsBalls.length,
     },
     currentActors: {
       striker,
       nonStriker,
       bowler,
     },
-    recentBalls: balls.slice(-10).map((b) => ({
+    recentBalls: currentInningsBalls.slice(-10).map((b) => ({
       seq: b.seq,
       innings: b.innings,
       over: b.over,

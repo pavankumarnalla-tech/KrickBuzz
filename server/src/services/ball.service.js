@@ -1,6 +1,15 @@
 import { prisma } from '../config/prisma.js';
 import { DEMO_ROSTER_PLAYERS } from '../data/demoRoster.js';
 
+const STATIC_CACHE_TTL_MS = 60_000;
+const matchCache = new Map();
+const playersCache = new Map();
+
+export function resetBallServiceStaticCache() {
+  matchCache.clear();
+  playersCache.clear();
+}
+
 export async function ensureDemoMatch() {
   const match = await prisma.match.upsert({
     where: { id: 'demo' },
@@ -13,6 +22,7 @@ export async function ensureDemoMatch() {
       status: 'LIVE',
     },
   });
+  matchCache.set('demo', { data: match, expiresAt: Date.now() + STATIC_CACHE_TTL_MS });
 
   const existingPlayers = await prisma.player.count({ where: { matchId: 'demo' } });
   if (existingPlayers < DEMO_ROSTER_PLAYERS.length) {
@@ -25,20 +35,31 @@ export async function ensureDemoMatch() {
         })
       )
     );
+    playersCache.delete('demo');
   }
 
   return match;
 }
 
 export async function getPlayersForMatch(matchId) {
+  const cached = playersCache.get(matchId);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.data;
+  }
+
   const all = await prisma.player.findMany({
     where: { matchId },
     orderBy: [{ teamName: 'asc' }, { battingOrder: 'asc' }],
   });
+
+  if (all.length > 0) {
+    playersCache.set(matchId, { data: all, expiresAt: Date.now() + STATIC_CACHE_TTL_MS });
+  }
   return all;
 }
 
 export async function updateMatchStatus(matchId, status) {
+  matchCache.delete(matchId);
   return prisma.match.update({
     where: { id: matchId },
     data: { status },
@@ -46,9 +67,18 @@ export async function updateMatchStatus(matchId, status) {
 }
 
 export async function getMatchById(matchId) {
-  return prisma.match.findUnique({
+  const cached = matchCache.get(matchId);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.data;
+  }
+
+  const match = await prisma.match.findUnique({
     where: { id: matchId },
   });
+  if (match) {
+    matchCache.set(matchId, { data: match, expiresAt: Date.now() + STATIC_CACHE_TTL_MS });
+  }
+  return match;
 }
 
 export async function getBallsForMatch(matchId) {
@@ -56,6 +86,44 @@ export async function getBallsForMatch(matchId) {
     where: { matchId },
     orderBy: { seq: 'asc' },
   });
+}
+
+/**
+ * Fetches only the active cycle's Ball rows in a single PostgreSQL round-trip
+ * using a parameterized raw SQL scalar subquery.
+ * Preserves all historical cycles in Supabase untouched.
+ */
+export async function getActiveCycleBallsForMatch(matchId) {
+  if (!matchId) return [];
+
+  return prisma.$queryRaw`
+    SELECT
+      "id",
+      "matchId",
+      "cycleNumber",
+      "innings",
+      "seq",
+      "over",
+      "ballNumber",
+      "runs",
+      "isWicket",
+      "isLegal",
+      "strikerId",
+      "nonStrikerId",
+      "bowlerId",
+      "dismissedPlayerId",
+      "createdAt"
+    FROM "Ball"
+    WHERE "matchId" = ${matchId}
+      AND "cycleNumber" = (
+        SELECT "cycleNumber"
+        FROM "Ball"
+        WHERE "matchId" = ${matchId}
+        ORDER BY "seq" DESC
+        LIMIT 1
+      )
+    ORDER BY "seq" ASC
+  `;
 }
 
 export async function getBallsForMatchSince(matchId, sinceSeq = 0) {

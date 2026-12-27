@@ -1,5 +1,8 @@
 import { generateGeminiConversation } from './gemini.service.js';
-import { generateGroqConversation } from './groq.service.js';
+import {
+  generateGroqConversation,
+  streamGroqConversation,
+} from './groq.service.js';
 
 function isRetryableProviderFailure(err) {
   if (err?.retryable === false) return false;
@@ -62,6 +65,35 @@ export async function generateAiConversation(params) {
     );
 
     const geminiResult = await generateGeminiConversation(requestParams);
+    return {
+      provider: 'gemini',
+      ...geminiResult,
+    };
+  }
+}
+
+export async function generateAiConversationStream(params) {
+  const dedupedToolExecutor = createDeduplicatedToolExecutor(params.toolExecutor);
+  const requestParams = {
+    ...params,
+    ...(dedupedToolExecutor ? { toolExecutor: dedupedToolExecutor } : {}),
+  };
+
+  try {
+    return await streamGroqConversation(requestParams);
+  } catch (groqErr) {
+    if (!isRetryableProviderFailure(groqErr)) {
+      throw groqErr;
+    }
+
+    console.warn(
+      `[AI Provider] Primary Groq stream failed (${groqErr.code || groqErr.statusCode}); falling back to Gemini.`
+    );
+
+    const geminiResult = await generateGeminiConversation(requestParams);
+    if (geminiResult?.text && typeof params.onToken === 'function') {
+      params.onToken(geminiResult.text);
+    }
     return {
       provider: 'gemini',
       ...geminiResult,

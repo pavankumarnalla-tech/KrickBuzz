@@ -6,7 +6,7 @@ import ErrorState from '../components/common/ErrorState';
 import { fetchMatchSnapshot } from '../services/matchService';
 import { fetchChatHistory, sendChatMessage } from '../services/chatService';
 import {
-  askMatch,
+  askMatchStream,
   clearAskHistory,
   fetchAskHistory,
   fetchMatchCommentaries,
@@ -176,9 +176,6 @@ export default function MatchDemoPage() {
       setScoreboard(data.scoreboard);
       setCurrentActors(data.currentActors || null);
       setBalls(mergeBallsDeduplicated([], data.balls || []));
-      loadChatHistory();
-      loadCommentaries();
-      loadAskHistory();
     } catch (err) {
       setError(
         err?.response?.data?.message ||
@@ -188,17 +185,24 @@ export default function MatchDemoPage() {
     } finally {
       setLoading(false);
     }
-  }, [loadChatHistory, loadCommentaries, loadAskHistory]);
+  }, []);
 
   useEffect(() => {
     loadSnapshot();
-  }, [loadSnapshot]);
+    loadChatHistory();
+    loadCommentaries();
+    loadAskHistory();
+  }, [loadSnapshot, loadChatHistory, loadCommentaries, loadAskHistory]);
 
   const handleIncomingBall = useCallback(
     (ball) => {
       setScoreboard((prev) => (prev ? applyBallToScoreboard(prev, ball) : prev));
       setBalls((prev) => mergeBallsDeduplicated(prev, [ball]));
-      refreshCurrentActors();
+      if (ball?.currentActors) {
+        setCurrentActors(ball.currentActors);
+      } else {
+        refreshCurrentActors();
+      }
     },
     [refreshCurrentActors]
   );
@@ -231,14 +235,37 @@ export default function MatchDemoPage() {
               scoreboard?.innings === 2 ? match.teamB : match.teamA,
           }
         : null;
-      const res = await askMatch('demo', question, matchContext);
-      if (Array.isArray(res?.history)) {
-        setAskHistory(res.history);
-        if (askStorageKey) {
-          localStorage.setItem(askStorageKey, JSON.stringify(res.history));
+      const tempUserId = `stream-user-${Date.now()}`;
+      const tempModelId = `stream-model-${Date.now() + 1}`;
+      setAskHistory((prev) => [
+        ...prev,
+        { id: tempUserId, role: 'user', text: question },
+        { id: tempModelId, role: 'assistant', text: '' },
+      ]);
+
+      try {
+        const res = await askMatchStream('demo', question, matchContext, {
+          onToken: (chunk) => {
+            setAskHistory((prev) =>
+              prev.map((item) =>
+                item.id === tempModelId ? { ...item, text: `${item.text}${chunk}` } : item
+              )
+            );
+          },
+        });
+        if (Array.isArray(res?.history)) {
+          setAskHistory(res.history);
+          if (askStorageKey) {
+            localStorage.setItem(askStorageKey, JSON.stringify(res.history));
+          }
         }
+        return res;
+      } catch (err) {
+        setAskHistory((prev) =>
+          prev.filter((item) => item.id !== tempUserId && item.id !== tempModelId)
+        );
+        throw err;
       }
-      return res;
     },
     [askStorageKey, match, scoreboard?.innings]
   );

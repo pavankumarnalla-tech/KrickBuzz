@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AlertCircle, HelpCircle, Loader2, Sparkles, Trash2 } from 'lucide-react';
 import Button from '../ui/Button';
+import MarkdownText from '../common/MarkdownText';
 
 export default function AskMatchPanel({
   history = [],
@@ -126,9 +127,13 @@ export default function AskMatchPanel({
             >
               {entry.role === 'user' ? 'You' : 'Match Assistant'}
             </p>
-            <p className="text-sm text-zinc-100 leading-relaxed whitespace-pre-line">
-              {entry.text}
-            </p>
+            {entry.role === 'user' ? (
+              <p className="text-sm text-zinc-100 leading-relaxed whitespace-pre-line">
+                {entry.text}
+              </p>
+            ) : (
+              <MarkdownText text={entry.text} />
+            )}
           </div>
         ))}
       </div>

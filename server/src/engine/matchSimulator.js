@@ -8,12 +8,12 @@ import {
 import {
   createBall,
   ensureDemoMatch,
-  getBallsForMatch,
+  getActiveCycleBallsForMatch,
   getLatestSeq,
-  getMatchById,
   getPlayersForMatch,
   updateMatchStatus,
 } from '../services/ball.service.js';
+import { formatActorWithStats } from '../services/cricketTools.service.js';
 import { scoreCompletedOver } from '../services/prediction.service.js';
 import { generateAndBroadcastCommentary } from '../services/commentary.service.js';
 import { broadcastBall } from '../ws/wsServer.js';
@@ -22,6 +22,7 @@ const DEMO_MATCH_ID = 'demo';
 const DEFAULT_INTERVAL_MS = 3000;
 
 let state = createInitialState(DEMO_MATCH_ID);
+let playerByIdCache = new Map();
 let intervalHandle = null;
 let isRunning = false;
 let isTicking = false;
@@ -68,7 +69,25 @@ export async function tickDemoSimulator() {
       }
     }
 
-    broadcastBall(savedBall);
+    let currentActors = null;
+    if (playerByIdCache.size > 0) {
+      currentActors = {
+        striker: formatActorWithStats(
+          playerByIdCache.get(state.strikerId),
+          state.playerStats[state.strikerId]
+        ),
+        nonStriker: formatActorWithStats(
+          playerByIdCache.get(state.nonStrikerId),
+          state.playerStats[state.nonStrikerId]
+        ),
+        bowler: formatActorWithStats(
+          playerByIdCache.get(state.bowlerId),
+          state.playerStats[state.bowlerId]
+        ),
+      };
+    }
+
+    broadcastBall(savedBall, currentActors);
 
     // Fire-and-forget async AI commentary: never delays ball simulation or score broadcasts
     void generateAndBroadcastCommentary(savedBall, state);
@@ -102,9 +121,10 @@ export async function startDemoSimulator(options = {}) {
       await updateMatchStatus(DEMO_MATCH_ID, 'LIVE');
 
       const [existingBalls, players] = await Promise.all([
-        getBallsForMatch(DEMO_MATCH_ID),
+        getActiveCycleBallsForMatch(DEMO_MATCH_ID),
         getPlayersForMatch(DEMO_MATCH_ID),
       ]);
+      playerByIdCache = new Map(players.map((p) => [p.id, p]));
       const rosters = {
         teamAPlayers: players.filter((p) => p.teamName === match.teamA),
         teamBPlayers: players.filter((p) => p.teamName === match.teamB),

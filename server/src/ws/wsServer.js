@@ -4,7 +4,7 @@ import { getBallsForMatchSince, getMatchById } from '../services/ball.service.js
 const matchSubscriptions = new Map();
 let wssInstance = null;
 
-function formatBallMessage(ball) {
+function formatBallMessage(ball, currentActors = null) {
   return JSON.stringify({
     type: 'ball',
     seq: ball.seq,
@@ -18,17 +18,18 @@ function formatBallMessage(ball) {
     isWicket: ball.isWicket,
     isLegal: ball.isLegal,
     createdAt: ball.createdAt,
+    ...(currentActors ? { currentActors } : {}),
   });
 }
 
-function sendBallToClient(client, ball) {
+function sendBallToClient(client, ball, currentActors = null) {
   if (ball.seq <= client.lastSentSeq) {
     return;
   }
   if (client.ws.readyState !== WebSocket.OPEN) {
     return;
   }
-  client.ws.send(formatBallMessage(ball));
+  client.ws.send(formatBallMessage(ball, currentActors));
   client.lastSentSeq = ball.seq;
 }
 
@@ -45,16 +46,16 @@ function removeClient(client) {
  * Broadcasts a newly persisted ball to all clients subscribed to ball.matchId.
  * Guarantees ascending seq and no duplicates per client.
  */
-export function broadcastBall(ball) {
+export function broadcastBall(ball, currentActors = null) {
   if (!ball?.matchId) return;
   const clients = matchSubscriptions.get(ball.matchId);
   if (!clients || clients.size === 0) return;
 
   for (const client of clients) {
     if (client.isReplaying) {
-      client.buffer.push(ball);
+      client.buffer.push({ ball, currentActors });
     } else {
-      sendBallToClient(client, ball);
+      sendBallToClient(client, ball, currentActors);
     }
   }
 }
@@ -196,10 +197,10 @@ export function initWebSocketServer(httpServer) {
         sendBallToClient(client, ball);
       }
 
-      client.buffer.sort((a, b) => a.seq - b.seq);
-      for (const bufferedBall of client.buffer) {
+      client.buffer.sort((a, b) => a.ball.seq - b.ball.seq);
+      for (const bufferedItem of client.buffer) {
         if (ws.readyState !== WebSocket.OPEN) break;
-        sendBallToClient(client, bufferedBall);
+        sendBallToClient(client, bufferedItem.ball, bufferedItem.currentActors);
       }
       client.buffer = [];
       client.isReplaying = false;

@@ -221,3 +221,221 @@ export async function generateGroqConversation({
 
   throw createProviderError(502, 'AI_TOOL_LIMIT', 'Groq exceeded maximum tool-calling steps.', true);
 }
+
+/**
+ * Streams a Groq conversation with tool calling support.
+ * Emits tokens progressively via onToken(deltaText) during the final answer round.
+ */
+export async function streamGroqConversation({
+  systemInstruction,
+  contents = [],
+  tools = [],
+  toolExecutor,
+  maxToolRounds = 4,
+  onToken,
+  ...options
+}) {
+  const apiKey = env.groqApiKey;
+  if (!apiKey && !customGroqTransport) {
+    throw createProviderError(503, 'GROQ_NOT_CONFIGURED', 'GROQ_API_KEY is not configured.', true);
+  }
+
+  if (customGroqTransport) {
+    const res = await generateGroqConversation({
+      systemInstruction,
+      contents,
+      tools,
+      toolExecutor,
+      maxToolRounds,
+      ...options,
+    });
+    if (res?.text && typeof onToken === 'function') {
+      onToken(res.text);
+    }
+    return res;
+  }
+
+  const model = options.model || env.groqModel || 'openai/gpt-oss-120b';
+  const groqTools = toGroqTools(tools);
+  const toolsUsed = [];
+  const timeoutMs = options.timeoutMs || env.groqTimeoutMs || 12000;
+
+  const messages = [];
+  if (systemInstruction) {
+    messages.push({ role: 'system', content: systemInstruction });
+  }
+  for (const item of contents) {
+    const text = item?.parts?.map((p) => p.text).filter(Boolean).join('\n') || '';
+    if (!text) continue;
+    messages.push({
+      role: item.role === 'model' ? 'assistant' : 'user',
+      content: text,
+    });
+  }
+
+  for (let round = 0; round <= maxToolRounds; round++) {
+    const body = {
+      model,
+      messages,
+      stream: true,
+      ...(groqTools.length > 0 ? { tools: groqTools, tool_choice: 'auto' } : {}),
+      temperature: options.temperature ?? 0.3,
+      max_tokens: options.maxOutputTokens ?? 500,
+    };
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    let emittedAnyToken = false;
+
+    try {
+      const response = await fetch(GROQ_API_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        signal: controller.signal,
+        body: JSON.stringify(body),
+      });
+
+      if (response.status === 429) {
+        const errBody = await response.json().catch(() => null);
+        const errMsg = errBody?.error?.message || 'Groq rate limit exceeded.';
+        const isPermanentQuota = /insufficient_quota|billing|exceeded your current quota/i.test(errMsg);
+        throw createProviderError(429, 'AI_RATE_LIMITED', errMsg, !isPermanentQuota);
+      }
+      if (response.status === 413) {
+        const errBody = await response.json().catch(() => null);
+        throw createProviderError(413, 'AI_PAYLOAD_TOO_LARGE', errBody?.error?.message || 'Groq payload exceeded TPM limit.', true);
+      }
+      if (response.status === 503 || response.status === 502 || response.status === 500) {
+        throw createProviderError(response.status, 'AI_UPSTREAM_ERROR', `Groq returned HTTP ${response.status}.`, true);
+      }
+      if (!response.ok || !response.body) {
+        const errBody = await response.json().catch(() => null);
+        throw createProviderError(response.status || 502, 'AI_INVALID_REQUEST', errBody?.error?.message || 'Groq rejected request.', false);
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let contentText = '';
+      const toolCallMap = new Map();
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line.startsWith('data:')) continue;
+          const payload = line.slice(5).trim();
+          if (payload === '[DONE]') continue;
+
+          let parsed;
+          try {
+            parsed = JSON.parse(payload);
+          } catch {
+            continue;
+          }
+
+          const delta = parsed?.choices?.[0]?.delta;
+          if (!delta) continue;
+
+          if (Array.isArray(delta.tool_calls)) {
+            for (const tcDelta of delta.tool_calls) {
+              const idx = tcDelta.index ?? 0;
+              const existing = toolCallMap.get(idx) || {
+                id: tcDelta.id || `call_${idx}`,
+                type: 'function',
+                function: { name: '', arguments: '' },
+              };
+              if (tcDelta.id) existing.id = tcDelta.id;
+              if (tcDelta.function?.name) existing.function.name += tcDelta.function.name;
+              if (tcDelta.function?.arguments) existing.function.arguments += tcDelta.function.arguments;
+              toolCallMap.set(idx, existing);
+            }
+          }
+
+          if (typeof delta.content === 'string' && delta.content.length > 0) {
+            contentText += delta.content;
+            emittedAnyToken = true;
+            if (typeof onToken === 'function') {
+              onToken(delta.content);
+            }
+          }
+        }
+      }
+
+      const toolCalls = Array.from(toolCallMap.values());
+      if (toolCalls.length > 0 && typeof toolExecutor === 'function') {
+        if (round === maxToolRounds) break;
+
+        messages.push({
+          role: 'assistant',
+          content: contentText || '',
+          tool_calls: toolCalls,
+        });
+
+        for (const tc of toolCalls) {
+          const fnName = tc.function?.name;
+          let parsedArgs = {};
+          try {
+            parsedArgs = tc.function?.arguments ? JSON.parse(tc.function.arguments) : {};
+          } catch {
+            parsedArgs = {};
+          }
+
+          toolsUsed.push(fnName);
+          let result;
+          try {
+            result = await toolExecutor(fnName, parsedArgs);
+          } catch (toolErr) {
+            result = {
+              error: true,
+              code: toolErr?.code || 'TOOL_ERROR',
+              message: toolErr?.message || 'Tool execution failed.',
+            };
+          }
+
+          messages.push({
+            role: 'tool',
+            tool_call_id: tc.id,
+            content: JSON.stringify(result),
+          });
+        }
+        continue;
+      }
+
+      const trimmed = contentText.trim();
+      if (!trimmed) {
+        throw createProviderError(502, 'AI_EMPTY_RESPONSE', 'Groq returned an empty response.', true);
+      }
+
+      return {
+        provider: 'groq',
+        text: trimmed,
+        toolsUsed: Array.from(new Set(toolsUsed)),
+      };
+    } catch (err) {
+      if (emittedAnyToken) {
+        err.retryable = false;
+      }
+      if (err?.name === 'AbortError') {
+        throw createProviderError(504, 'AI_TIMEOUT', 'Groq request timed out.', !emittedAnyToken);
+      }
+      if (err?.code && err.statusCode) {
+        throw err;
+      }
+      throw createProviderError(503, 'AI_UNAVAILABLE', 'Unable to reach Groq API.', !emittedAnyToken);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  throw createProviderError(502, 'AI_TOOL_LIMIT', 'Groq exceeded maximum tool-calling steps.', true);
+}
