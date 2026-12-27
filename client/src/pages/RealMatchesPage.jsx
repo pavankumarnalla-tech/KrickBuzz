@@ -458,9 +458,9 @@ export default function RealMatchesPage() {
       )}
 
       {!loadingFixtures && !fixturesError && fixtures.length > 0 && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:flex-1 lg:min-h-0 lg:overflow-hidden">
+        <div className="flex flex-col gap-6 lg:grid lg:grid-cols-12 lg:gap-6 lg:flex-1 lg:min-h-0 lg:overflow-hidden">
           {/* Fixtures List */}
-          <div className="lg:col-span-5 space-y-3 lg:h-full lg:min-h-0 lg:overflow-y-auto lg:pr-2">
+          <div className="order-5 lg:order-none min-w-0 lg:col-span-5 space-y-3 lg:h-full lg:min-h-0 lg:overflow-y-auto lg:pr-2">
             {fixtures.map((fx) => {
               const active = String(fx.id) === String(selectedId);
               return (
@@ -515,19 +515,21 @@ export default function RealMatchesPage() {
           </div>
 
           {/* Match Details & Scorecard */}
-          <div className="lg:col-span-7 lg:h-full lg:min-h-0 lg:overflow-y-auto lg:pr-2">
+          <div className="contents lg:block lg:col-span-7 lg:h-full lg:min-h-0 lg:overflow-y-auto lg:pr-2">
             {loadingDetail && (
-              <div className="rounded-xl border border-zinc-800 bg-[#111614] p-8">
+              <div className="order-1 lg:order-none min-w-0 rounded-xl border border-zinc-800 bg-[#111614] p-8">
                 <Loading label="Loading match details..." />
               </div>
             )}
 
             {!loadingDetail && detailError && (
-              <ErrorState
-                title="Unable to load match details"
-                message={detailError}
-                onRetry={() => loadMatchDetail(selectedId)}
-              />
+              <div className="order-1 lg:order-none min-w-0">
+                <ErrorState
+                  title="Unable to load match details"
+                  message={detailError}
+                  onRetry={() => loadMatchDetail(selectedId)}
+                />
+              </div>
             )}
 
             {!loadingDetail && !detailError && (selectedDetail || selectedMeta) && (() => {
@@ -546,8 +548,8 @@ export default function RealMatchesPage() {
                   : null);
 
               return (
-                <>
-                  <div className="rounded-xl border border-zinc-800 bg-[#111614] overflow-hidden">
+                <div className="contents lg:block">
+                  <div className="order-1 lg:order-none min-w-0 rounded-xl border border-zinc-800 bg-[#111614] overflow-hidden">
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/90 bg-[#141a17] px-5 py-3.5">
                       <div>
                         <div className="flex flex-wrap items-center gap-2">
@@ -709,9 +711,9 @@ export default function RealMatchesPage() {
                     </div>
                   </div>
 
-                  <div className="mt-6 space-y-6">
+                  <div className="contents lg:block lg:mt-6 lg:space-y-6">
                     {/* Winner Predictions & Match Leaderboard */}
-                    <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+                    <div className="order-4 lg:order-none min-w-0 grid grid-cols-1 xl:grid-cols-2 gap-6">
                       <PredictionsPanel
                         mode="winner"
                         realMatch={predictionMatch}
@@ -730,14 +732,16 @@ export default function RealMatchesPage() {
                     </div>
 
                     {/* AI Insights */}
-                    <CommentaryPanel
-                      commentaries={commentaries}
-                      loading={loadingCommentary}
-                      error={commentaryError}
-                    />
+                    <div className="order-2 lg:order-none min-w-0">
+                      <CommentaryPanel
+                        commentaries={commentaries}
+                        loading={loadingCommentary}
+                        error={commentaryError}
+                      />
+                    </div>
 
                     {/* Ask the Match AI & Live Community Chat */}
-                    <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+                    <div className="order-3 lg:order-none min-w-0 grid grid-cols-1 xl:grid-cols-2 gap-6">
                       {isAuthenticated ? (
                         <AskMatchPanel
                           history={askHistory}
@@ -794,7 +798,7 @@ export default function RealMatchesPage() {
                       )}
                     </div>
                   </div>
-                </>
+                </div>
               );
             })()}
           </div>

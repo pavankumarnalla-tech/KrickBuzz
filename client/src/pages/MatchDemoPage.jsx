@@ -365,10 +365,10 @@ export default function MatchDemoPage() {
       )}
 
       {!loading && !error && match && scoreboard && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:flex-1 lg:min-h-0 lg:overflow-hidden">
+        <div className="flex flex-col gap-6 lg:grid lg:grid-cols-12 lg:gap-6 lg:flex-1 lg:min-h-0 lg:overflow-hidden">
           {/* Left Column: Demo Match Summary & Ball-by-Ball Feed */}
-          <div className="lg:col-span-4 space-y-4 lg:h-full lg:min-h-0 lg:overflow-y-auto lg:pr-2">
-            <div className="rounded-xl border border-emerald-700 bg-emerald-950/25 p-4 space-y-2.5">
+          <div className="contents lg:block lg:col-span-4 lg:space-y-4 lg:h-full lg:min-h-0 lg:overflow-y-auto lg:pr-2">
+            <div className="order-7 lg:order-none min-w-0 rounded-xl border border-emerald-700 bg-emerald-950/25 p-4 space-y-2.5">
               <div className="flex items-center justify-between gap-2 text-[11px]">
                 <span className="font-semibold uppercase tracking-wider text-emerald-400">
                   Simulated Demo Match
@@ -390,7 +390,7 @@ export default function MatchDemoPage() {
             </div>
 
             {/* Ball-by-Ball Feed */}
-            <div className="rounded-xl border border-zinc-800 bg-[#111614] overflow-hidden">
+            <div className="order-2 lg:order-none min-w-0 rounded-xl border border-zinc-800 bg-[#111614] overflow-hidden">
               <div className="flex items-center justify-between border-b border-zinc-800/90 px-5 py-3.5">
                 <h2 className="text-sm sm:text-base font-semibold text-white">
                   Ball-by-Ball Feed
@@ -440,9 +440,9 @@ export default function MatchDemoPage() {
           </div>
 
           {/* Right Column: Scoreboard, Predictions, AI & Chat */}
-          <div className="lg:col-span-8 space-y-6 lg:h-full lg:min-h-0 lg:overflow-y-auto lg:pr-2">
+          <div className="contents lg:block lg:col-span-8 lg:space-y-6 lg:h-full lg:min-h-0 lg:overflow-y-auto lg:pr-2">
             {/* Live Scoreboard Card */}
-          <div className="rounded-xl border border-zinc-800 bg-[#111614] overflow-hidden">
+            <div className="order-1 lg:order-none min-w-0 rounded-xl border border-zinc-800 bg-[#111614] overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/90 bg-[#141a17] px-5 py-3.5">
               <div>
                 <h1 className="text-base sm:text-lg font-semibold text-white">
@@ -592,7 +592,7 @@ export default function MatchDemoPage() {
           </div>
 
           {/* Demo Over Predictions & Leaderboard */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="order-6 lg:order-none min-w-0 grid grid-cols-1 lg:grid-cols-2 gap-6">
             <PredictionsPanel
               scoreboard={scoreboard}
               balls={balls}
@@ -610,27 +610,33 @@ export default function MatchDemoPage() {
           </div>
 
           {/* AI Commentary & Ask the Match */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <CommentaryPanel
-              commentaries={commentaries}
-              loading={commLoading}
-              error={commError}
-            />
-            <AskMatchPanel
-              history={askHistory}
-              loadingHistory={askHistoryLoading}
-              onAsk={handleAskMatch}
-              onClear={handleClearAskHistory}
-            />
+          <div className="contents lg:grid lg:grid-cols-2 lg:gap-6">
+            <div className="order-3 lg:order-none min-w-0">
+              <CommentaryPanel
+                commentaries={commentaries}
+                loading={commLoading}
+                error={commError}
+              />
+            </div>
+            <div className="order-5 lg:order-none min-w-0">
+              <AskMatchPanel
+                history={askHistory}
+                loadingHistory={askHistoryLoading}
+                onAsk={handleAskMatch}
+                onClear={handleClearAskHistory}
+              />
+            </div>
           </div>
 
             {/* Live Match Chat */}
-            <ChatPanel
-              messages={chatMessages}
-              loading={chatLoading}
-              error={chatError}
-              onSend={handleSendChat}
-            />
+            <div className="order-4 lg:order-none min-w-0">
+              <ChatPanel
+                messages={chatMessages}
+                loading={chatLoading}
+                error={chatError}
+                onSend={handleSendChat}
+              />
+            </div>
           </div>
         </div>
       )}
