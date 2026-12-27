@@ -11,3 +11,14 @@
     color: #f4f4f5;
   }
 }
+
+@media (min-width: 1024px) {
+  html.split-scroll-active,
+  body.split-scroll-active,
+  html.split-scroll-active #root {
+    height: 100%;
+    max-height: 100%;
+    overflow: clip;
+    overscroll-behavior: none;
+  }
+}

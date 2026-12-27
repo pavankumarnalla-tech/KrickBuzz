@@ -16,6 +16,8 @@ export function useMatchWebSocket({
   onBall,
   onChat,
   onCommentary,
+  onRealMatchUpdate,
+  onDelayedRealMatchUpdate,
   onReconnect,
 }) {
   const [connectionStatus, setConnectionStatus] = useState(
@@ -26,6 +28,8 @@ export function useMatchWebSocket({
   const onBallRef = useRef(onBall);
   const onChatRef = useRef(onChat);
   const onCommentaryRef = useRef(onCommentary);
+  const onRealMatchUpdateRef = useRef(onRealMatchUpdate);
+  const onDelayedRealMatchUpdateRef = useRef(onDelayedRealMatchUpdate);
   const onReconnectRef = useRef(onReconnect);
   const retryCountRef = useRef(0);
 
@@ -40,6 +44,14 @@ export function useMatchWebSocket({
   useEffect(() => {
     onCommentaryRef.current = onCommentary;
   }, [onCommentary]);
+
+  useEffect(() => {
+    onRealMatchUpdateRef.current = onRealMatchUpdate;
+  }, [onRealMatchUpdate]);
+
+  useEffect(() => {
+    onDelayedRealMatchUpdateRef.current = onDelayedRealMatchUpdate;
+  }, [onDelayedRealMatchUpdate]);
 
   useEffect(() => {
     onReconnectRef.current = onReconnect;
@@ -96,6 +108,10 @@ export function useMatchWebSocket({
             onChatRef.current?.(data);
           } else if (data?.type === 'commentary' && data.id) {
             onCommentaryRef.current?.(data);
+          } else if (data?.type === 'real_match_update' && data.match) {
+            onRealMatchUpdateRef.current?.(data);
+          } else if (data?.type === 'delayed_real_match_update' && data.match) {
+            onDelayedRealMatchUpdateRef.current?.(data);
           }
         } catch {
           // Ignore malformed payloads safely

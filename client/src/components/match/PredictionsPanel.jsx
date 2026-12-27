@@ -9,17 +9,22 @@ const BUCKETS = [
 ];
 
 export default function PredictionsPanel({
+  mode = 'over',
+  realMatch = null,
   scoreboard,
-  balls,
-  predictions,
+  balls = [],
+  predictions = [],
   loading,
   error,
   onSubmit,
   isAuthenticated = true,
 }) {
   const [selectedBucket, setSelectedBucket] = useState('6-10');
+  const [selectedWinner, setSelectedWinner] = useState('HOME');
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState({ type: '', message: '' });
+
+  const isWinnerMode = mode === 'winner';
 
   const activeCycle = scoreboard?.cycleNumber ?? 1;
   const currentOver = Math.floor((scoreboard?.legalBalls ?? 0) / 6);
@@ -31,28 +36,65 @@ export default function PredictionsPanel({
   );
   const targetOver = currentOverStarted ? currentOver + 1 : currentOver;
   const maxOvers = scoreboard?.config?.maxOvers ?? 20;
-  const isLocked = scoreboard?.status === 'COMPLETED' || targetOver >= maxOvers;
+  const isOverLocked = scoreboard?.status === 'COMPLETED' || targetOver >= maxOvers;
 
-  const existingForTarget = predictions.find(
-    (p) =>
-      (p.cycleNumber ?? 1) === activeCycle &&
-      p.innings === scoreboard?.innings &&
-      p.over === targetOver
-  );
+  const existingForTarget = isWinnerMode
+    ? predictions.find((p) => p.innings === 0 && p.over === 0)
+    : predictions.find(
+        (p) =>
+          (p.cycleNumber ?? 1) === activeCycle &&
+          p.innings === scoreboard?.innings &&
+          p.over === targetOver
+      );
+
+  const realDesc = String(realMatch?.state?.description || '').trim();
+  const isRealScheduled =
+    Boolean(realMatch) &&
+    !realMatch?.state?.home?.score &&
+    !realMatch?.state?.away?.score &&
+    realMatch?.state?.winningTeamId == null &&
+    /scheduled|not started|upcoming/i.test(realDesc) &&
+    !/live|in progress|innings|finished|complete|won|result|abandon|cancel|no result|tie|draw|stumps|lunch|tea|break|delay/i.test(
+      realDesc
+    );
+
+  const isLocked = isWinnerMode ? !isRealScheduled : isOverLocked;
+
+  const winnerOptions = [
+    { value: 'HOME', label: realMatch?.homeTeam?.shortName || realMatch?.homeTeam?.name || 'Home Team' },
+    { value: 'AWAY', label: realMatch?.awayTeam?.shortName || realMatch?.awayTeam?.name || 'Away Team' },
+    { value: 'DRAW_TIE', label: 'Draw / Tie' },
+  ];
+
+  const formatBucketLabel = (bucket) => {
+    if (!isWinnerMode) return `${bucket} runs`;
+    if (bucket === 'HOME') return realMatch?.homeTeam?.name || 'Home Team';
+    if (bucket === 'AWAY') return realMatch?.awayTeam?.name || 'Away Team';
+    if (bucket === 'DRAW_TIE') return 'Draw / Tie';
+    return bucket;
+  };
 
   const handlePredict = async () => {
     setFeedback({ type: '', message: '' });
     setSubmitting(true);
     try {
-      await onSubmit({
-        innings: scoreboard.innings,
-        over: targetOver,
-        bucket: selectedBucket,
-      });
-      setFeedback({
-        type: 'success',
-        message: `Prediction locked for Innings ${scoreboard.innings}, Over ${targetOver + 1}: ${selectedBucket} runs.`,
-      });
+      if (isWinnerMode) {
+        await onSubmit({ bucket: selectedWinner });
+        setFeedback({
+          type: 'success',
+          message: `Winner prediction locked: ${formatBucketLabel(selectedWinner)}.`,
+        });
+      } else {
+        await onSubmit({
+          innings: scoreboard.innings,
+          over: targetOver,
+          bucket: selectedBucket,
+        });
+        setFeedback({
+          type: 'success',
+          message: `Prediction locked for Innings ${scoreboard.innings}, Over ${targetOver + 1}: ${selectedBucket} runs.`,
+        });
+      }
     } catch (err) {
       setFeedback({
         type: 'error',
@@ -72,10 +114,12 @@ export default function PredictionsPanel({
         <div className="flex items-center gap-2">
           <TrendingUp className="h-4 w-4 text-emerald-400" aria-hidden="true" />
           <h2 className="text-sm sm:text-base font-semibold text-white">
-            Over Predictions
+            {isWinnerMode ? 'Match Winner Prediction' : 'Over Predictions'}
           </h2>
         </div>
-        <span className="text-xs text-zinc-400">10 pts exact • 3 pts adjacent</span>
+        <span className="text-xs text-zinc-400">
+          {isWinnerMode ? '10 pts exact winner' : '10 pts exact • 3 pts adjacent'}
+        </span>
       </div>
 
       <div className="p-5 space-y-4">
@@ -83,10 +127,16 @@ export default function PredictionsPanel({
           <div className="rounded-lg border border-zinc-800 bg-[#0d1210] p-4 space-y-3">
             <div className="flex items-center gap-2 text-sm font-medium text-zinc-200">
               <Lock className="h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
-              <span>Sign in to submit over predictions</span>
+              <span>
+                {isWinnerMode
+                  ? 'Sign in to submit match winner predictions'
+                  : 'Sign in to submit over predictions'}
+              </span>
             </div>
             <p className="text-xs text-zinc-400">
-              Log in or create an account to lock your run-range prediction before each over starts and earn points on the leaderboard.
+              {isWinnerMode
+                ? 'Log in or create an account to pick the match winner before play begins and earn points on the leaderboard.'
+                : 'Log in or create an account to lock your run-range prediction before each over starts and earn points on the leaderboard.'}
             </p>
             <div className="flex flex-wrap items-center gap-2.5">
               <Button to="/login" variant="primary" size="sm">
@@ -97,22 +147,68 @@ export default function PredictionsPanel({
               </Button>
             </div>
           </div>
-        ) : isLocked ? (
-          <div className="flex items-center gap-2.5 rounded-lg border border-zinc-800 bg-[#0d1210] px-4 py-3 text-sm text-zinc-400">
-            <Lock className="h-4 w-4 shrink-0 text-zinc-500" aria-hidden="true" />
-            <span>Predictions are closed for this innings.</span>
-          </div>
         ) : existingForTarget ? (
           <div className="flex items-center justify-between gap-3 rounded-lg border border-emerald-900/60 bg-emerald-950/30 px-4 py-3 text-sm">
             <div className="flex items-center gap-2.5 text-emerald-300">
               <Lock className="h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
               <span>
-                Innings {scoreboard.innings} • Over {targetOver + 1} locked
+                {isWinnerMode
+                  ? 'Match winner prediction locked'
+                  : `Innings ${scoreboard.innings} • Over ${targetOver + 1} locked`}
               </span>
             </div>
             <span className="rounded-md border border-emerald-700/60 bg-emerald-900/60 px-2.5 py-0.5 text-xs font-semibold text-emerald-200">
-              {existingForTarget.bucket} runs
+              {formatBucketLabel(existingForTarget.bucket)}
             </span>
+          </div>
+        ) : isLocked ? (
+          <div className="flex items-center gap-2.5 rounded-lg border border-zinc-800 bg-[#0d1210] px-4 py-3 text-sm text-zinc-400">
+            <Lock className="h-4 w-4 shrink-0 text-zinc-500" aria-hidden="true" />
+            <span>
+              {isWinnerMode
+                ? 'Winner predictions are locked because this match has already started or finished.'
+                : 'Predictions are closed for this innings.'}
+            </span>
+          </div>
+        ) : isWinnerMode ? (
+          <div className="space-y-3">
+            <p className="text-xs text-zinc-400">
+              Predict the match winner for{' '}
+              <strong className="text-zinc-200">
+                {realMatch?.homeTeam?.name} vs {realMatch?.awayTeam?.name}
+              </strong>
+              :
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {winnerOptions.map((opt) => {
+                const active = selectedWinner === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setSelectedWinner(opt.value)}
+                    className={`rounded-lg border px-3 py-2 text-xs sm:text-sm font-medium transition-colors cursor-pointer truncate ${
+                      active
+                        ? 'border-emerald-600 bg-emerald-900/60 text-white'
+                        : 'border-zinc-800 bg-[#0d1210] text-zinc-300 hover:border-zinc-700'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+            <Button
+              variant="primary"
+              size="sm"
+              className="w-full"
+              disabled={submitting}
+              onClick={handlePredict}
+            >
+              {submitting
+                ? 'Submitting...'
+                : `Lock Winner Pick (${formatBucketLabel(selectedWinner)})`}
+            </Button>
           </div>
         ) : (
           <div className="space-y-3">
@@ -198,7 +294,9 @@ export default function PredictionsPanel({
                     className="flex items-center justify-between rounded-md border border-zinc-800/70 bg-[#0d1210] px-3 py-2 text-xs"
                   >
                     <span className="text-zinc-300 tabular-nums">
-                      Inn {p.innings} • Over {p.over + 1} ({p.bucket})
+                      {isWinnerMode
+                        ? `Match Winner: ${formatBucketLabel(p.bucket)}`
+                        : `Inn ${p.innings} • Over ${p.over + 1} (${p.bucket})`}
                     </span>
                     <span
                       className={`font-semibold tabular-nums ${
@@ -211,7 +309,9 @@ export default function PredictionsPanel({
                     >
                       {p.isScored
                         ? p.points === 10
-                          ? '10 pts • Exact'
+                          ? isWinnerMode
+                            ? '10 pts • Winner'
+                            : '10 pts • Exact'
                           : p.points === 3
                             ? '3 pts • Adjacent'
                             : '0 pts • Missed'

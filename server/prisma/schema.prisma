@@ -42,6 +42,9 @@ model Match {
   teamA        String
   teamB        String
   status       String        @default("UPCOMING")
+  source       String        @default("SIMULATOR")
+  externalId   String?
+  isSimulated  Boolean       @default(true)
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
   balls        Ball[]
@@ -50,6 +53,8 @@ model Match {
   commentaries Commentary[]
   askMessages  AskMessage[]
   players      Player[]
+
+  @@unique([source, externalId])
 }
 
 model Player {
@@ -143,4 +148,63 @@ model AskMessage {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, matchId, createdAt])
+}
+
+model ExternalApiCache {
+  cacheKey  String   @id
+  provider  String
+  data      Json
+  fetchedAt DateTime @default(now())
+  expiresAt DateTime
+
+  @@index([provider, expiresAt])
+}
+
+model ExternalApiQuota {
+  keyName      String    @id
+  provider     String
+  dailyLimit   Int       @default(100)
+  remaining    Int       @default(100)
+  requestsMade Int       @default(0)
+  resetDate    String
+  lastUsedAt   DateTime?
+  updatedAt    DateTime  @updatedAt
+}
+
+model ExternalMatchSchedule {
+  externalId        String    @id
+  provider          String    @default("Highlightly")
+  format            String?
+  status            String    @default("SCHEDULED")
+  startTime         DateTime?
+  nextPollAt        DateTime?
+  lastPolledAt      DateTime?
+  lastUpdatedAt     DateTime?
+  leaseOwner        String?
+  leaseExpiresAt    DateTime?
+  consecutiveErrors Int       @default(0)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([provider, status, nextPollAt])
+  @@index([leaseExpiresAt])
+}
+
+model ExternalMatchSnapshot {
+  id             String    @id @default(uuid())
+  externalId     String
+  provider       String    @default("Highlightly")
+  fingerprint    String
+  status         String    @default("PENDING")
+  observedAt     DateTime
+  releaseAt      DateTime
+  publishedAt    DateTime?
+  leaseOwner     String?
+  leaseExpiresAt DateTime?
+  payloadJson    Json
+  createdAt      DateTime  @default(now())
+
+  @@unique([provider, externalId, fingerprint])
+  @@index([provider, externalId, status, observedAt])
+  @@index([status, releaseAt])
 }

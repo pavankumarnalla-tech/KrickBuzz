@@ -94,6 +94,16 @@ async function callGroqChatCompletions(body, options = {}) {
       );
     }
 
+    if (response.status === 413) {
+      const errBody = await response.json().catch(() => null);
+      throw createProviderError(
+        413,
+        'AI_PAYLOAD_TOO_LARGE',
+        errBody?.error?.message || 'Groq payload exceeded TPM limit.',
+        true
+      );
+    }
+
     if (!response.ok) {
       const errBody = await response.json().catch(() => null);
       throw createProviderError(

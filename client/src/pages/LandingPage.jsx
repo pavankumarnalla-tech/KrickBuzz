@@ -15,7 +15,7 @@ import { useAuth } from '../context/AuthContext';
 
 export function getSecondaryHeroCta(isAuthenticated) {
   return isAuthenticated
-    ? { label: 'Explore Predictions', to: '/predictions' }
+    ? { label: 'Explore Real Matches', to: '/real-matches' }
     : { label: 'Join the Community', to: '/signup' };
 }
 

@@ -6,7 +6,7 @@ import LandingPage from '../pages/LandingPage';
 import LoginPage from '../pages/LoginPage';
 import SignupPage from '../pages/SignupPage';
 import MatchDemoPage from '../pages/MatchDemoPage';
-import PredictionsPage from '../pages/PredictionsPage';
+import RealMatchesPage from '../pages/RealMatchesPage';
 
 export default function AppRoutes() {
   return (
@@ -16,7 +16,7 @@ export default function AppRoutes() {
         <Route path="/" element={<LandingPage />} />
         <Route path="/login" element={<LoginPage />} />
         <Route path="/signup" element={<SignupPage />} />
-        <Route path="/predictions" element={<PredictionsPage />} />
+        <Route path="/real-matches" element={<RealMatchesPage />} />
         <Route
           path="/match/demo"
           element={

@@ -4,6 +4,11 @@ import Button from '../components/ui/Button';
 import Loading from '../components/common/Loading';
 import ErrorState from '../components/common/ErrorState';
 import { fetchMatchSnapshot } from '../services/matchService';
+import {
+  fetchLeaderboard,
+  fetchMyPredictions,
+  submitPrediction,
+} from '../services/predictionService';
 import { fetchChatHistory, sendChatMessage } from '../services/chatService';
 import {
   askMatch,
@@ -16,6 +21,8 @@ import { useMatchWebSocket } from '../hooks/useMatchWebSocket';
 import ChatPanel from '../components/match/ChatPanel';
 import CommentaryPanel from '../components/match/CommentaryPanel';
 import AskMatchPanel from '../components/match/AskMatchPanel';
+import PredictionsPanel from '../components/match/PredictionsPanel';
+import LeaderboardPanel from '../components/match/LeaderboardPanel';
 import {
   applyBallToScoreboard,
   mergeBallsDeduplicated,
@@ -88,6 +95,14 @@ export default function MatchDemoPage() {
   const [commentaries, setCommentaries] = useState([]);
   const [commLoading, setCommLoading] = useState(false);
   const [commError, setCommError] = useState('');
+
+  const [myPredictions, setMyPredictions] = useState([]);
+  const [predLoading, setPredLoading] = useState(false);
+  const [predError, setPredError] = useState('');
+
+  const [leaderboard, setLeaderboard] = useState([]);
+  const [lbLoading, setLbLoading] = useState(false);
+  const [lbError, setLbError] = useState('');
 
   const askStorageKey = user?.id ? `krikbuzz_ask_history:${user.id}:demo` : null;
   const [askHistory, setAskHistory] = useState([]);
@@ -167,6 +182,29 @@ export default function MatchDemoPage() {
     }
   }, []);
 
+  const loadPredictionsAndLeaderboard = useCallback(async () => {
+    setPredLoading(true);
+    setPredError('');
+    setLbLoading(true);
+    setLbError('');
+    try {
+      const [predRes, lbRes] = await Promise.all([
+        fetchMyPredictions('demo'),
+        fetchLeaderboard('demo'),
+      ]);
+      setMyPredictions(predRes.predictions || []);
+      setLeaderboard(lbRes.leaderboard || []);
+    } catch (err) {
+      const msg =
+        err?.response?.data?.message || err?.message || 'Failed to load predictions.';
+      setPredError(msg);
+      setLbError(msg);
+    } finally {
+      setPredLoading(false);
+      setLbLoading(false);
+    }
+  }, []);
+
   const loadSnapshot = useCallback(async () => {
     setLoading(true);
     setError('');
@@ -179,6 +217,7 @@ export default function MatchDemoPage() {
       loadChatHistory();
       loadCommentaries();
       loadAskHistory();
+      loadPredictionsAndLeaderboard();
     } catch (err) {
       setError(
         err?.response?.data?.message ||
@@ -188,7 +227,12 @@ export default function MatchDemoPage() {
     } finally {
       setLoading(false);
     }
-  }, [loadChatHistory, loadCommentaries, loadAskHistory]);
+  }, [
+    loadChatHistory,
+    loadCommentaries,
+    loadAskHistory,
+    loadPredictionsAndLeaderboard,
+  ]);
 
   useEffect(() => {
     loadSnapshot();
@@ -199,8 +243,22 @@ export default function MatchDemoPage() {
       setScoreboard((prev) => (prev ? applyBallToScoreboard(prev, ball) : prev));
       setBalls((prev) => mergeBallsDeduplicated(prev, [ball]));
       refreshCurrentActors();
+      if (ball?.isLegal && ball?.ballNumber === 6) {
+        loadPredictionsAndLeaderboard();
+      }
     },
-    [refreshCurrentActors]
+    [refreshCurrentActors, loadPredictionsAndLeaderboard]
+  );
+
+  const handleSubmitPrediction = useCallback(
+    async ({ innings, over, bucket }) => {
+      const res = await submitPrediction('demo', { innings, over, bucket });
+      if (res?.prediction) {
+        setMyPredictions((prev) => [...prev, res.prediction]);
+      }
+      loadPredictionsAndLeaderboard();
+    },
+    [loadPredictionsAndLeaderboard]
   );
 
   const handleIncomingChat = useCallback((chatMsg) => {
@@ -274,8 +332,8 @@ export default function MatchDemoPage() {
     scoreboard?.innings === 2 ? match?.teamB || 'Team B' : match?.teamA || 'Team A';
 
   return (
-    <section className="mx-auto max-w-4xl px-4 sm:px-6 py-10 sm:py-14 space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <section className="mx-auto max-w-6xl px-4 sm:px-6 py-8 sm:py-10 lg:py-6 lg:h-full lg:flex lg:flex-col lg:overflow-hidden space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 lg:shrink-0">
         <Button to="/" variant="ghost" size="sm" className="-ml-2">
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />
           Back to Home
@@ -307,8 +365,83 @@ export default function MatchDemoPage() {
       )}
 
       {!loading && !error && match && scoreboard && (
-        <>
-          {/* Live Scoreboard Card */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:flex-1 lg:min-h-0 lg:overflow-hidden">
+          {/* Left Column: Demo Match Summary & Ball-by-Ball Feed */}
+          <div className="lg:col-span-4 space-y-4 lg:h-full lg:min-h-0 lg:overflow-y-auto lg:pr-2">
+            <div className="rounded-xl border border-emerald-700 bg-emerald-950/25 p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="font-semibold uppercase tracking-wider text-emerald-400">
+                  Simulated Demo Match
+                </span>
+                <span className="rounded border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 text-zinc-300">
+                  T20 • #demo
+                </span>
+              </div>
+              <p className="text-sm font-semibold text-white">{match.title}</p>
+              <div className="flex items-center justify-between text-xs text-zinc-300">
+                <span>{battingTeam}</span>
+                <span className="font-bold tabular-nums text-white">
+                  {scoreboard.runs}/{scoreboard.wickets} ({scoreboard.overs} ov)
+                </span>
+              </div>
+              <p className="text-[11px] text-zinc-400">
+                Innings {scoreboard.innings} • {scoreboard.status} • Seq #{scoreboard.lastSeq}
+              </p>
+            </div>
+
+            {/* Ball-by-Ball Feed */}
+            <div className="rounded-xl border border-zinc-800 bg-[#111614] overflow-hidden">
+              <div className="flex items-center justify-between border-b border-zinc-800/90 px-5 py-3.5">
+                <h2 className="text-sm sm:text-base font-semibold text-white">
+                  Ball-by-Ball Feed
+                </h2>
+                <span className="text-xs text-zinc-400 tabular-nums">
+                  {balls.length} {balls.length === 1 ? 'delivery' : 'deliveries'}
+                </span>
+              </div>
+
+              {orderedFeed.length === 0 ? (
+                <div className="p-8 text-center text-sm text-zinc-400">
+                  Waiting for the first delivery from the match engine...
+                </div>
+              ) : (
+                <ul className="divide-y divide-zinc-800/70 max-h-[420px] overflow-y-auto lg:max-h-none lg:overflow-visible">
+                  {orderedFeed.map((ball) => {
+                    const ballBadge = getBallBadge(ball);
+                    return (
+                      <li
+                        key={`${ball.matchId}-${ball.seq}`}
+                        className="flex items-center justify-between gap-4 px-5 py-3.5 hover:bg-zinc-900/40"
+                      >
+                        <div className="flex items-center gap-3.5 min-w-0">
+                          <span
+                            className={`inline-flex h-8 w-10 shrink-0 items-center justify-center rounded-md border text-xs font-bold tabular-nums ${ballBadge.classes}`}
+                          >
+                            {ballBadge.text}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="text-sm text-zinc-100 truncate">
+                              {describeBall(ball)}
+                            </p>
+                            <p className="text-xs text-zinc-500 tabular-nums">
+                              Innings {ball.innings} • Over {ball.over}.{ball.ballNumber} • Seq #{ball.seq}
+                            </p>
+                          </div>
+                        </div>
+                        <span className="text-xs font-medium tabular-nums text-zinc-400 shrink-0">
+                          +{ball.runs}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          </div>
+
+          {/* Right Column: Scoreboard, Predictions, AI & Chat */}
+          <div className="lg:col-span-8 space-y-6 lg:h-full lg:min-h-0 lg:overflow-y-auto lg:pr-2">
+            {/* Live Scoreboard Card */}
           <div className="rounded-xl border border-zinc-800 bg-[#111614] overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/90 bg-[#141a17] px-5 py-3.5">
               <div>
@@ -458,6 +591,24 @@ export default function MatchDemoPage() {
             </div>
           </div>
 
+          {/* Demo Over Predictions & Leaderboard */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <PredictionsPanel
+              scoreboard={scoreboard}
+              balls={balls}
+              predictions={myPredictions}
+              loading={predLoading}
+              error={predError}
+              onSubmit={handleSubmitPrediction}
+            />
+            <LeaderboardPanel
+              leaderboard={leaderboard}
+              loading={lbLoading}
+              error={lbError}
+              onRefresh={loadPredictionsAndLeaderboard}
+            />
+          </div>
+
           {/* AI Commentary & Ask the Match */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <CommentaryPanel
@@ -473,63 +624,15 @@ export default function MatchDemoPage() {
             />
           </div>
 
-          {/* Live Match Chat */}
-          <ChatPanel
-            messages={chatMessages}
-            loading={chatLoading}
-            error={chatError}
-            onSend={handleSendChat}
-          />
-
-          {/* Ball-by-Ball Feed */}
-          <div className="rounded-xl border border-zinc-800 bg-[#111614] overflow-hidden">
-            <div className="flex items-center justify-between border-b border-zinc-800/90 px-5 py-3.5">
-              <h2 className="text-sm sm:text-base font-semibold text-white">
-                Ball-by-Ball Feed
-              </h2>
-              <span className="text-xs text-zinc-400 tabular-nums">
-                {balls.length} {balls.length === 1 ? 'delivery' : 'deliveries'}
-              </span>
-            </div>
-
-            {orderedFeed.length === 0 ? (
-              <div className="p-8 text-center text-sm text-zinc-400">
-                Waiting for the first delivery from the match engine...
-              </div>
-            ) : (
-              <ul className="divide-y divide-zinc-800/70 max-h-[420px] overflow-y-auto">
-                {orderedFeed.map((ball) => {
-                  const ballBadge = getBallBadge(ball);
-                  return (
-                    <li
-                      key={`${ball.matchId}-${ball.seq}`}
-                      className="flex items-center justify-between gap-4 px-5 py-3.5 hover:bg-zinc-900/40"
-                    >
-                      <div className="flex items-center gap-3.5 min-w-0">
-                        <span
-                          className={`inline-flex h-8 w-10 shrink-0 items-center justify-center rounded-md border text-xs font-bold tabular-nums ${ballBadge.classes}`}
-                        >
-                          {ballBadge.text}
-                        </span>
-                        <div className="min-w-0">
-                          <p className="text-sm text-zinc-100 truncate">
-                            {describeBall(ball)}
-                          </p>
-                          <p className="text-xs text-zinc-500 tabular-nums">
-                            Innings {ball.innings} • Over {ball.over}.{ball.ballNumber} • Seq #{ball.seq}
-                          </p>
-                        </div>
-                      </div>
-                      <span className="text-xs font-medium tabular-nums text-zinc-400 shrink-0">
-                        +{ball.runs}
-                      </span>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
+            {/* Live Match Chat */}
+            <ChatPanel
+              messages={chatMessages}
+              loading={chatLoading}
+              error={chatError}
+              onSend={handleSendChat}
+            />
           </div>
-        </>
+        </div>
       )}
     </section>
   );
