@@ -1,7 +1,24 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertCircle, HelpCircle, Loader2, Sparkles, Trash2 } from 'lucide-react';
+import {
+  AlertCircle,
+  HelpCircle,
+  Loader2,
+  Mic,
+  MicOff,
+  Sparkles,
+  Square,
+  Trash2,
+  Volume2,
+} from 'lucide-react';
 import Button from '../ui/Button';
 import MarkdownText from '../common/MarkdownText';
+import {
+  getSpeechRecognitionConstructor,
+  isSpeechSynthesisSupported,
+  mapSpeechRecognitionError,
+  speakAnswerText,
+  stopSpeaking,
+} from '../../utils/voiceAsk';
 
 export default function AskMatchPanel({
   history = [],
@@ -12,8 +29,11 @@ export default function AskMatchPanel({
   const [question, setQuestion] = useState('');
   const [asking, setAsking] = useState(false);
   const [clearing, setClearing] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [speakingEntryId, setSpeakingEntryId] = useState(null);
   const [error, setError] = useState('');
   const threadRef = useRef(null);
+  const recognitionRef = useRef(null);
 
   useEffect(() => {
     if (threadRef.current) {
@@ -21,12 +41,22 @@ export default function AskMatchPanel({
     }
   }, [history.length]);
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  useEffect(() => {
+    return () => {
+      try {
+        recognitionRef.current?.abort?.();
+      } catch {
+        // ignore
+      }
+      stopSpeaking();
+    };
+  }, []);
+
+  const submitQuestionText = async (rawText) => {
     if (asking) return;
     setError('');
 
-    const trimmed = question.trim();
+    const trimmed = String(rawText || '').trim();
     if (trimmed.length < 3) {
       setError('Please enter a question (at least 3 characters).');
       return;
@@ -44,6 +74,92 @@ export default function AskMatchPanel({
       );
     } finally {
       setAsking(false);
+    }
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    await submitQuestionText(question);
+  };
+
+  const handleToggleVoiceInput = () => {
+    if (asking) return;
+    if (listening) {
+      try {
+        recognitionRef.current?.stop?.();
+      } catch {
+        setListening(false);
+      }
+      return;
+    }
+
+    const SpeechRec = getSpeechRecognitionConstructor();
+    if (!SpeechRec) {
+      setError('Voice input is not supported in this browser. Please type your question.');
+      return;
+    }
+
+    setError('');
+    try {
+      const recognition = new SpeechRec();
+      recognition.lang = 'en-US';
+      recognition.interimResults = false;
+      recognition.maxAlternatives = 1;
+
+      recognition.onstart = () => {
+        setListening(true);
+      };
+
+      recognition.onresult = (event) => {
+        const transcript = event?.results?.[0]?.[0]?.transcript?.trim() || '';
+        setListening(false);
+        if (!transcript) {
+          setError('No speech was detected. Please try speaking again.');
+          return;
+        }
+        setQuestion(transcript);
+        void submitQuestionText(transcript);
+      };
+
+      recognition.onerror = (event) => {
+        setListening(false);
+        const msg = mapSpeechRecognitionError(event?.error);
+        if (msg) {
+          setError(msg);
+        }
+      };
+
+      recognition.onend = () => {
+        setListening(false);
+      };
+
+      recognitionRef.current = recognition;
+      recognition.start();
+    } catch {
+      setListening(false);
+      setError('Unable to start voice recognition. Please check microphone permissions.');
+    }
+  };
+
+  const handleToggleSpeak = (entry) => {
+    if (!entry?.text) return;
+    if (speakingEntryId === entry.id) {
+      stopSpeaking();
+      setSpeakingEntryId(null);
+      return;
+    }
+
+    setError('');
+    const result = speakAnswerText(entry.text, {
+      onStart: () => setSpeakingEntryId(entry.id),
+      onEnd: () => setSpeakingEntryId((prev) => (prev === entry.id ? null : prev)),
+      onError: (msg) => {
+        setSpeakingEntryId(null);
+        setError(msg);
+      },
+    });
+    if (result.speaking) {
+      setSpeakingEntryId(entry.id);
     }
   };
 
@@ -120,13 +236,39 @@ export default function AskMatchPanel({
                 : 'border-emerald-900/60 bg-emerald-950/25 mr-6'
             }`}
           >
-            <p
-              className={`text-[11px] font-semibold uppercase tracking-wider mb-1 ${
-                entry.role === 'user' ? 'text-zinc-400' : 'text-emerald-400'
-              }`}
-            >
-              {entry.role === 'user' ? 'You' : 'Match Assistant'}
-            </p>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <p
+                className={`text-[11px] font-semibold uppercase tracking-wider ${
+                  entry.role === 'user' ? 'text-zinc-400' : 'text-emerald-400'
+                }`}
+              >
+                {entry.role === 'user' ? 'You' : 'Match Assistant'}
+              </p>
+              {entry.role !== 'user' && entry.text && isSpeechSynthesisSupported() && (
+                <button
+                  type="button"
+                  onClick={() => handleToggleSpeak(entry)}
+                  aria-label={
+                    speakingEntryId === entry.id
+                      ? 'Stop reading answer aloud'
+                      : 'Read answer aloud'
+                  }
+                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-emerald-300 hover:bg-emerald-950/60 hover:text-emerald-200 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 cursor-pointer"
+                >
+                  {speakingEntryId === entry.id ? (
+                    <>
+                      <Square className="h-3 w-3" aria-hidden="true" />
+                      <span>Stop</span>
+                    </>
+                  ) : (
+                    <>
+                      <Volume2 className="h-3 w-3" aria-hidden="true" />
+                      <span>Listen</span>
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
             {entry.role === 'user' ? (
               <p className="text-sm text-zinc-100 leading-relaxed whitespace-pre-line">
                 {entry.text}
@@ -149,20 +291,56 @@ export default function AskMatchPanel({
           </div>
         )}
 
+        {(listening || asking) && (
+          <p
+            role="status"
+            aria-live="polite"
+            className="text-xs text-emerald-300 flex items-center gap-1.5"
+          >
+            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            <span>
+              {listening
+                ? 'Listening... Speak your cricket question now.'
+                : 'Processing your question with live match data...'}
+            </span>
+          </p>
+        )}
+
         <form onSubmit={handleSubmit} className="flex flex-col sm:flex-row gap-2.5">
           <label htmlFor="ask-match-input" className="sr-only">
             Ask a question about this match
           </label>
-          <input
-            id="ask-match-input"
-            type="text"
-            maxLength={300}
-            value={question}
-            disabled={asking}
-            onChange={(e) => setQuestion(e.target.value)}
-            placeholder="Ask a question or follow-up (e.g., What is the score?)"
-            className="flex-1 rounded-lg border border-zinc-800 bg-[#0b0f0d] px-3.5 py-2 text-sm text-white placeholder-zinc-500 focus:border-emerald-700 focus:outline-none focus:ring-1 focus:ring-emerald-700 disabled:opacity-60"
-          />
+          <div className="flex flex-1 gap-2">
+            <input
+              id="ask-match-input"
+              type="text"
+              maxLength={300}
+              value={question}
+              disabled={asking}
+              onChange={(e) => setQuestion(e.target.value)}
+              placeholder="Ask a question or follow-up (e.g., What is the score?)"
+              className="flex-1 min-w-0 rounded-lg border border-zinc-800 bg-[#0b0f0d] px-3.5 py-2 text-sm text-white placeholder-zinc-500 focus:border-emerald-700 focus:outline-none focus:ring-1 focus:ring-emerald-700 disabled:opacity-60"
+            />
+            <Button
+              type="button"
+              variant={listening ? 'primary' : 'outline'}
+              size="sm"
+              disabled={asking}
+              onClick={handleToggleVoiceInput}
+              aria-pressed={listening}
+              aria-label={listening ? 'Stop voice input' : 'Ask using microphone'}
+              title={listening ? 'Stop listening' : 'Speak your question'}
+            >
+              {listening ? (
+                <MicOff className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Mic className="h-4 w-4" aria-hidden="true" />
+              )}
+              <span className="sr-only sm:not-sr-only">
+                {listening ? 'Stop' : 'Mic'}
+              </span>
+            </Button>
+          </div>
           <Button type="submit" variant="primary" size="sm" disabled={asking}>
             {asking ? (
               <>
