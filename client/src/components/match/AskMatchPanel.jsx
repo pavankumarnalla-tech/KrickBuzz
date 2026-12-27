@@ -306,11 +306,11 @@ export default function AskMatchPanel({
           </p>
         )}
 
-        <form onSubmit={handleSubmit} className="flex flex-col sm:flex-row gap-2.5">
+        <form onSubmit={handleSubmit} className="flex flex-col sm:flex-row sm:items-center gap-2 w-full min-w-0">
           <label htmlFor="ask-match-input" className="sr-only">
             Ask a question about this match
           </label>
-          <div className="flex flex-1 gap-2">
+          <div className="flex flex-1 min-w-0 items-center gap-2">
             <input
               id="ask-match-input"
               type="text"
@@ -319,7 +319,7 @@ export default function AskMatchPanel({
               disabled={asking}
               onChange={(e) => setQuestion(e.target.value)}
               placeholder="Ask a question or follow-up (e.g., What is the score?)"
-              className="flex-1 min-w-0 rounded-lg border border-zinc-800 bg-[#0b0f0d] px-3.5 py-2 text-sm text-white placeholder-zinc-500 focus:border-emerald-700 focus:outline-none focus:ring-1 focus:ring-emerald-700 disabled:opacity-60"
+              className="flex-1 w-full min-w-0 rounded-lg border border-zinc-800 bg-[#0b0f0d] px-3.5 py-2 text-sm text-white placeholder-zinc-500 focus:border-emerald-700 focus:outline-none focus:ring-1 focus:ring-emerald-700 disabled:opacity-60"
             />
             <Button
               type="button"
@@ -330,18 +330,19 @@ export default function AskMatchPanel({
               aria-pressed={listening}
               aria-label={listening ? 'Stop voice input' : 'Ask using microphone'}
               title={listening ? 'Stop listening' : 'Speak your question'}
+              className="shrink-0 px-2.5"
             >
               {listening ? (
                 <MicOff className="h-4 w-4" aria-hidden="true" />
               ) : (
                 <Mic className="h-4 w-4" aria-hidden="true" />
               )}
-              <span className="sr-only sm:not-sr-only">
+              <span className="sr-only">
                 {listening ? 'Stop' : 'Mic'}
               </span>
             </Button>
           </div>
-          <Button type="submit" variant="primary" size="sm" disabled={asking}>
+          <Button type="submit" variant="primary" size="sm" disabled={asking} className="shrink-0">
             {asking ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />

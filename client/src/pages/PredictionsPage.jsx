@@ -40,7 +40,7 @@ const STATUS_BADGE = {
 };
 
 export default function PredictionsPage() {
-  const { isAuthenticated, isLoading: authLoading } = useAuth();
+  const { isAuthenticated, isLoading: authLoading, token } = useAuth();
   const [match, setMatch] = useState(null);
   const [scoreboard, setScoreboard] = useState(null);
   const [balls, setBalls] = useState([]);
@@ -137,13 +137,22 @@ export default function PredictionsPage() {
 
   const { connectionStatus } = useMatchWebSocket({
     matchId: match?.id || '',
+    token,
     initialSeq: scoreboard?.lastSeq ?? 0,
-    enabled: Boolean(match && !loading && !error),
+    enabled: Boolean(match && token && !loading && !error),
     onBall: handleIncomingBall,
     onReconnect: loadPageData,
   });
 
-  const badge = STATUS_BADGE[connectionStatus] || STATUS_BADGE.DISCONNECTED;
+  const showGuestLiveNotice = !authLoading && !isAuthenticated;
+  const badge = showGuestLiveNotice
+    ? {
+        label: 'Sign in for live updates',
+        classes: 'border-zinc-700/70 bg-zinc-900/80 text-zinc-300',
+        dot: 'bg-zinc-400',
+        Icon: WifiOff,
+      }
+    : STATUS_BADGE[connectionStatus] || STATUS_BADGE.DISCONNECTED;
   const StatusIcon = badge.Icon;
   const battingTeam =
     scoreboard?.innings === 2 ? match?.teamB || 'Team B' : match?.teamA || 'Team A';
