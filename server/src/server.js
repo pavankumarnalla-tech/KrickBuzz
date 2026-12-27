@@ -1,7 +1,7 @@
 import app from './app.js';
 import { env } from './config/env.js';
 import { prisma } from './config/prisma.js';
-import { startDemoSimulator, stopDemoSimulator } from './engine/matchSimulator.js';
+import { startConfiguredDemoSimulator, stopDemoSimulator } from './engine/matchSimulator.js';
 import { initAiModeration } from './services/moderation.service.js';
 import { closeWebSocketServer, initWebSocketServer } from './ws/wsServer.js';
 
@@ -17,7 +17,7 @@ const server = app.listen(env.port, () => {
   console.log(`Krikbuzz Live server listening on http://localhost:${env.port} (${env.nodeEnv})`);
   warmPrismaConnection();
   initAiModeration();
-  startDemoSimulator({ intervalMs: 3000 });
+  startConfiguredDemoSimulator({ intervalMs: 3000 });
 });
 
 initWebSocketServer(server);

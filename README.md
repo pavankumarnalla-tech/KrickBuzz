@@ -132,12 +132,15 @@ Fill in the values:
 PORT=5000
 NODE_ENV=development
 CLIENT_URL=http://localhost:5173
+ENABLE_DEMO_SIMULATOR=false
 
 DATABASE_URL=
 DIRECT_URL=
 
 VITE_API_URL=http://localhost:5000/api
 ```
+
+> **Production Note (Render):** Set `ENABLE_DEMO_SIMULATOR=true` on the Render backend service so only production runs the demo match simulator against Supabase. Leave `ENABLE_DEMO_SIMULATOR=false` (or unset) locally so local development cannot overwrite production's simulator fencing epoch.
 
 > **Security Note:** Never commit `.env` files to version control, and never expose database credentials using `VITE_` variables.
 

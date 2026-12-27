@@ -341,6 +341,23 @@ export async function startDemoSimulator(options = {}) {
   return startPromise;
 }
 
+/**
+ * Starts the demo simulator on server boot only when explicitly enabled
+ * via ENABLE_DEMO_SIMULATOR=true, preventing local dev from claiming DB ownership.
+ */
+export async function startConfiguredDemoSimulator(options = {}) {
+  const enabled = options.enabled ?? env.enableDemoSimulator;
+  if (!enabled) {
+    console.info(
+      '[MatchSimulator] Auto-start disabled (set ENABLE_DEMO_SIMULATOR=true to enable).'
+    );
+    return null;
+  }
+
+  const startFn = options.startFn || startDemoSimulator;
+  return startFn(options);
+}
+
 export function stopDemoSimulator() {
   startGeneration += 1;
   clearSimulatorTimers();
