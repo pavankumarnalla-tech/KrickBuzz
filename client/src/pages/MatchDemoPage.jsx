@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, Radio, RefreshCw, WifiOff } from 'lucide-react';
+import { ArrowLeft, Bell, BellOff, Radio, RefreshCw, WifiOff } from 'lucide-react';
 import Button from '../components/ui/Button';
 import Loading from '../components/common/Loading';
 import ErrorState from '../components/common/ErrorState';
@@ -23,6 +23,13 @@ import {
 } from '../utils/scoreboard';
 import { mergeChatMessagesDeduplicated } from '../utils/chat';
 import { mergeCommentariesDeduplicated } from '../utils/commentary';
+import { loadCachedScorecard, saveCachedScorecard } from '../utils/scorecardCache';
+import {
+  disableWicketNotifications,
+  enableWicketNotifications,
+  fetchPushStatus,
+  isWebPushSupported,
+} from '../services/pushService';
 
 const STATUS_BADGE = {
   LIVE: {
@@ -81,6 +88,15 @@ export default function MatchDemoPage() {
   const [balls, setBalls] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [isOfflineFallback, setIsOfflineFallback] = useState(false);
+  const [cachedAt, setCachedAt] = useState(null);
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [pushEnabled, setPushEnabled] = useState(false);
+  const [pushConfigured, setPushConfigured] = useState(true);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushMessage, setPushMessage] = useState('');
 
   const [chatMessages, setChatMessages] = useState([]);
   const [chatLoading, setChatLoading] = useState(false);
@@ -179,16 +195,63 @@ export default function MatchDemoPage() {
       setCurrentActors(data.currentActors || null);
       setBalls(mergeBallsDeduplicated([], data.balls || []));
       setInningsSummaries(Array.isArray(data.inningsSummaries) ? data.inningsSummaries : []);
+      setIsOfflineFallback(false);
+      setCachedAt(Date.now());
+      void saveCachedScorecard('demo', data);
     } catch (err) {
-      setError(
-        err?.response?.data?.message ||
-          err?.message ||
-          'Could not load live match data from the server.'
-      );
+      const cached = await loadCachedScorecard('demo');
+      if (cached.status === 'hit' && cached.data) {
+        setMatch(cached.data.match);
+        setScoreboard(cached.data.scoreboard);
+        setCurrentActors(cached.data.currentActors || null);
+        setBalls(mergeBallsDeduplicated([], cached.data.balls || []));
+        setIsOfflineFallback(true);
+        setCachedAt(cached.cachedAt);
+        setError('');
+      } else {
+        setIsOfflineFallback(false);
+        setError(
+          cached.status === 'expired'
+            ? 'You are offline and the cached scorecard has expired. Reconnect to refresh.'
+            : err?.response?.data?.message ||
+                err?.message ||
+                'Could not load live match data from the server.'
+        );
+      }
     } finally {
       setLoading(false);
     }
   }, []);
+
+  useEffect(() => {
+    const handleOnline = () => {
+      setIsOnline(true);
+      loadSnapshot();
+      loadChatHistory();
+      loadCommentaries();
+      loadAskHistory();
+    };
+    const handleOffline = () => {
+      setIsOnline(false);
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [loadSnapshot, loadChatHistory, loadCommentaries, loadAskHistory]);
+
+  useEffect(() => {
+    if (!isOfflineFallback && isOnline && match && scoreboard) {
+      void saveCachedScorecard('demo', {
+        match,
+        scoreboard,
+        currentActors,
+        balls,
+      });
+    }
+  }, [isOfflineFallback, isOnline, match, scoreboard, currentActors, balls]);
 
   useEffect(() => {
     loadSnapshot();
@@ -196,6 +259,51 @@ export default function MatchDemoPage() {
     loadCommentaries();
     loadAskHistory();
   }, [loadSnapshot, loadChatHistory, loadCommentaries, loadAskHistory]);
+
+  useEffect(() => {
+    if (!token || !isOnline) return;
+    fetchPushStatus('demo')
+      .then((res) => {
+        setPushEnabled(Boolean(res?.enabled));
+        setPushConfigured(Boolean(res?.configured));
+      })
+      .catch(() => {
+        // Non-blocking push status check
+      });
+  }, [token, isOnline]);
+
+  const handleToggleWicketAlerts = useCallback(async () => {
+    if (!isOnline || isOfflineFallback) {
+      setPushMessage('Reconnect to the internet to manage wicket alerts.');
+      return;
+    }
+    setPushBusy(true);
+    setPushMessage('');
+    try {
+      if (pushEnabled) {
+        await disableWicketNotifications({ matchId: 'demo' });
+        setPushEnabled(false);
+        setPushMessage('Wicket alerts disabled.');
+      } else {
+        const result = await enableWicketNotifications({ matchId: 'demo' });
+        if (result.enabled) {
+          setPushEnabled(true);
+          setPushMessage('Wicket alerts enabled.');
+        } else {
+          setPushEnabled(false);
+          setPushMessage(result.reason || 'Could not enable wicket alerts.');
+        }
+      }
+    } catch (err) {
+      setPushMessage(
+        err?.response?.data?.message ||
+          err?.message ||
+          'Failed to update wicket alert settings.'
+      );
+    } finally {
+      setPushBusy(false);
+    }
+  }, [isOnline, isOfflineFallback, pushEnabled]);
 
   const handleIncomingBall = useCallback(
     (ball) => {
@@ -303,7 +411,7 @@ export default function MatchDemoPage() {
     matchId: match?.id || '',
     token,
     initialSeq: scoreboard?.lastSeq ?? 0,
-    enabled: Boolean(match && token && !loading && !error),
+    enabled: Boolean(match && token && !loading && !error && !isOfflineFallback && isOnline),
     onBall: handleIncomingBall,
     onChat: handleIncomingChat,
     onCommentary: handleIncomingCommentary,
@@ -316,7 +424,15 @@ export default function MatchDemoPage() {
     (s) => (s.cycleNumber ?? 1) === activeCycleNumber
   );
 
-  const badge = STATUS_BADGE[connectionStatus] || STATUS_BADGE.DISCONNECTED;
+  const badge =
+    isOfflineFallback || !isOnline
+      ? {
+          label: 'OFFLINE',
+          classes: 'border-amber-700/60 bg-amber-950/70 text-amber-300',
+          dot: 'bg-amber-400',
+          Icon: WifiOff,
+        }
+      : STATUS_BADGE[connectionStatus] || STATUS_BADGE.DISCONNECTED;
   const StatusIcon = badge.Icon;
   const orderedFeed = [...balls].sort((a, b) => b.seq - a.seq);
   const battingTeam =
@@ -330,16 +446,46 @@ export default function MatchDemoPage() {
           Back to Home
         </Button>
 
+        <div className="flex flex-wrap items-center gap-2.5">
+          {isWebPushSupported() && pushConfigured && (
+            <Button
+              type="button"
+              variant={pushEnabled ? 'primary' : 'outline'}
+              size="sm"
+              disabled={pushBusy || !isOnline || isOfflineFallback}
+              onClick={handleToggleWicketAlerts}
+              aria-pressed={pushEnabled}
+            >
+              {pushEnabled ? (
+                <Bell className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <BellOff className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span>{pushEnabled ? 'Wicket Alerts On' : 'Wicket Alerts'}</span>
+            </Button>
+          )}
+
+          <div
+            role="status"
+            aria-live="polite"
+            className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-semibold tracking-wide ${badge.classes}`}
+          >
+            <span className={`h-2 w-2 rounded-full ${badge.dot}`} aria-hidden="true" />
+            <StatusIcon className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{badge.label}</span>
+          </div>
+        </div>
+      </div>
+
+      {pushMessage && (
         <div
           role="status"
           aria-live="polite"
-          className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-semibold tracking-wide ${badge.classes}`}
+          className="rounded-lg border border-zinc-800 bg-[#111614] px-4 py-2 text-xs text-zinc-300 lg:shrink-0"
         >
-          <span className={`h-2 w-2 rounded-full ${badge.dot}`} aria-hidden="true" />
-          <StatusIcon className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>{badge.label}</span>
+          {pushMessage}
         </div>
-      </div>
+      )}
 
       {loading && (
         <div className="rounded-xl border border-zinc-800 bg-[#111614] p-8">
@@ -353,6 +499,26 @@ export default function MatchDemoPage() {
           message={error}
           onRetry={loadSnapshot}
         />
+      )}
+
+      {!loading && !error && isOfflineFallback && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-700/60 bg-amber-950/35 px-4 py-3 text-xs sm:text-sm text-amber-200 lg:shrink-0"
+        >
+          <div className="flex items-center gap-2.5">
+            <WifiOff className="h-4 w-4 shrink-0 text-amber-300" aria-hidden="true" />
+            <span>
+              <strong>Offline — Showing last updated score</strong>
+              {cachedAt ? ` (Last updated: ${new Date(cachedAt).toLocaleString()})` : ''}
+            </span>
+          </div>
+          <Button variant="outline" size="sm" onClick={loadSnapshot}>
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            Retry
+          </Button>
+        </div>
       )}
 
       {!loading && !error && match && scoreboard && (

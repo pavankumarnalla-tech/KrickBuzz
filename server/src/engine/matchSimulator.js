@@ -19,6 +19,7 @@ import { formatActorWithStats } from '../services/cricketTools.service.js';
 import { scoreCompletedOver } from '../services/prediction.service.js';
 import { generateAndBroadcastCommentary } from '../services/commentary.service.js';
 import { generateAndBroadcastInningsSummary } from '../services/inningsSummary.service.js';
+import { sendWicketPushNotifications } from '../services/push.service.js';
 import {
   acquireSimulatorLock,
   getInstanceId,
@@ -33,6 +34,7 @@ const DEMO_MATCH_ID = 'demo';
 const DEFAULT_INTERVAL_MS = 3000;
 
 let activeMatchId = DEMO_MATCH_ID;
+let activeMatchTitle = 'Demo Match';
 let state = createInitialState(DEMO_MATCH_ID);
 let playerByIdCache = new Map();
 let intervalHandle = null;
@@ -121,6 +123,17 @@ export async function tickDemoSimulator() {
 
     // Fire-and-forget async AI commentary: never delays ball simulation or score broadcasts
     void generateAndBroadcastCommentary(savedBall, state);
+
+    // Fire-and-forget Web Push notification ONLY after persisted wicket delivery
+    if (savedBall.isWicket) {
+      const dismissedPlayerName = savedBall.dismissedPlayerId
+        ? playerByIdCache.get(savedBall.dismissedPlayerId)?.name || null
+        : null;
+      void sendWicketPushNotifications(savedBall, state, {
+        match: { id: savedBall.matchId, title: activeMatchTitle },
+        dismissedPlayerName,
+      });
+    }
 
     // Fire-and-forget async AI innings summary on innings completion
     const activeCycle = savedBall.cycleNumber ?? state.cycleNumber ?? 1;
@@ -289,6 +302,7 @@ export async function startDemoSimulator(options = {}) {
       }
 
       ownedEpoch = claimedEpoch;
+      activeMatchTitle = match.title || 'Demo Match';
       playerByIdCache = new Map(players.map((p) => [p.id, p]));
       const rosters = {
         teamAPlayers: players.filter((p) => p.teamName === match.teamA),

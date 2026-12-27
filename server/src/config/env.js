@@ -33,4 +33,7 @@ export const env = {
   redisUrl: process.env.REDIS_URL || '',
   redisChannelPrefix: process.env.REDIS_CHANNEL_PREFIX || 'krikbuzz',
   simulatorLockTtlMs: Math.max(Number(process.env.SIMULATOR_LOCK_TTL_MS) || 15000, 3000),
+  vapidPublicKey: process.env.VAPID_PUBLIC_KEY || '',
+  vapidPrivateKey: process.env.VAPID_PRIVATE_KEY || '',
+  vapidSubject: process.env.VAPID_SUBJECT || 'mailto:alerts@krikbuzz.live',
 };
