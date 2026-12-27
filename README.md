@@ -1,201 +1,134 @@
 # Krikbuzz Live
 
-A real-time cricket match centre where users can follow live cricket scores, ball-by-ball commentary, predict match outcomes, interact with other fans, and use AI-powered cricket assistance.
-
-> **Current Status:** Phase 1 — Project Foundation
+A real-time cricket match centre featuring a live ball-by-ball match simulator, WebSocket score streaming with sequence replay, over-by-over fan predictions and leaderboard, moderated live fan chat, AI commentary, an AI "Ask the Match" assistant, offline PWA scorecard caching, and Web Push wicket alerts.
 
 ---
 
-## 1. Project Overview
+## 1. Project Overview & Key Features
 
-Krikbuzz Live is structured as a clean, modular monorepo with independent frontend (`client/`) and backend (`server/`) applications. Phase 1 establishes the core architecture, UI foundation, Express API server, health endpoint, and Supabase PostgreSQL + Prisma schema skeleton.
+### Implemented
+- **Authentication & Role-Based Access Control:** JWT authentication (`bcryptjs` password hashing, `jsonwebtoken`) with `USER` and `ADMIN` roles enforced on protected REST endpoints and WebSocket upgrades.
+- **Live Demo Match & Scoreboard (`/match/demo`):** Ball-by-ball simulator (`demo` match) persisting deliveries with monotonically increasing `seq`, cycle isolation (`cycleNumber`), active striker/non-striker/bowler stats, legal overs, Current Run Rate (CRR), and second-innings Required Run Rate (RRR).
+- **Real-Time WebSocket Streaming (`/ws`):** Authenticated WebSocket connections (`['krikbuzz-ws', token]` subprotocol) with per-match rooms, `since=<seq>` missed-ball replay, and Redis Pub/Sub multi-instance fan-out.
+- **Over Predictions & Leaderboard (`/predictions`):** Fans predict runs buckets (`0-5`, `6-10`, `11+`) before each over starts; locked at over start, scored on over completion (`10` pts exact, `3` pts adjacent, `0` pts otherwise), with cumulative per-match leaderboards.
+- **Moderated Live Fan Chat:** Persistent per-match chat with sliding-window rate limiting (5 messages per 10 seconds) and synchronous AI moderation (HTTP `422` for blocked messages).
+- **AI Match Features:**
+  - Asynchronous ball-by-ball AI commentary (`Commentary`) that never blocks ball persistence or score broadcasts.
+  - Conversational "Ask the Match" assistant with SSE token streaming, persistent per-user/per-match history (`AskMessage`), grounded tool calling, and Groq primary / Gemini fallback inference.
+  - Asynchronous AI Innings Summaries (`InningsSummary`) with 3 highlights per completed innings.
+- **Offline PWA & Wicket Push Alerts:** Service worker app-shell caching, IndexedDB offline scorecard fallback, and VAPID Web Push notifications when wickets are persisted.
+- **Simulator Ownership Guard:** `ENABLE_DEMO_SIMULATOR` boot flag plus PostgreSQL fencing (`simulatorEpoch` / `simulatorOwner`) and optional Redis distributed locking.
+
+### Partially Implemented / Scoped
+- **External Cricket Data (OpenCricket API):** Backend `openCricket.service.js` and AI read-only tools are implemented within Starter-plan endpoint limits; the dedicated Real Matches UI was intentionally removed so the web app focuses on the Demo Live Match experience.
+
+### Planned
+- **Multi-Match Live Ingestion:** Extending live simulation/ingestion UI and match switching beyond the `demo` match.
 
 ---
 
 ## 2. Technology Stack
 
-### Frontend (`client/`)
-- **React.js** (JavaScript)
-- **Vite**
-- **Tailwind CSS**
-- **React Router DOM**
-- **Axios**
-- **Lucide React**
-
-### Backend (`server/`)
-- **Node.js** (ES Modules)
-- **Express.js**
-- **dotenv**
-- **cors**
-- **Prisma ORM**
-
-### Database
-- **Supabase PostgreSQL** (via Prisma ORM)
+- **Frontend (`client/`):** React 19 (JavaScript), Vite 6, Tailwind CSS 4, React Router DOM 7, Axios, Lucide React.
+- **Backend (`server/`):** Node.js (ES Modules), Express 4, `ws` (WebSockets), `ioredis`, `web-push`, `bcryptjs`, `jsonwebtoken`, `dotenv`, `cors`.
+- **Database & ORM:** Supabase PostgreSQL with Prisma ORM 6 (`@prisma/client`).
+- **AI Providers:** Groq (`openai/gpt-oss-120b` primary) and Google Gemini (`gemini-flash-lite-latest` fallback).
+- **Deployment:** Vercel (frontend) and Render (persistent Node.js web service for Express + WebSockets).
 
 ---
 
-## 3. Folder Structure
+## 3. Local Setup Instructions
 
-```text
-krikbuzz-live/
-├── client/
-│   ├── public/
-│   ├── src/
-│   │   ├── assets/
-│   │   ├── components/
-│   │   │   ├── common/
-│   │   │   ├── layout/
-│   │   │   └── ui/
-│   │   ├── context/
-│   │   ├── hooks/
-│   │   ├── layouts/
-│   │   ├── pages/
-│   │   ├── routes/
-│   │   ├── services/
-│   │   ├── utils/
-│   │   ├── App.jsx
-│   │   ├── index.css
-│   │   └── main.jsx
-│   ├── index.html
-│   ├── package.json
-│   └── vite.config.js
-├── server/
-│   ├── prisma/
-│   │   └── schema.prisma
-│   ├── src/
-│   │   ├── config/
-│   │   ├── controllers/
-│   │   ├── middleware/
-│   │   ├── routes/
-│   │   ├── services/
-│   │   ├── utils/
-│   │   ├── app.js
-│   │   └── server.js
-│   └── package.json
-├── docs/
-├── .env.example
-├── .gitignore
-├── package.json
-└── README.md
-```
-
----
-
-## 4. Prerequisites
-
-- **Node.js** `>= 20.x` (tested on `v22.x`)
+### Prerequisites
+- **Node.js** `>= 20.x`
 - **npm** `>= 10.x`
-- A **Supabase** project (for PostgreSQL database connectivity in upcoming phases)
+- A **Supabase** PostgreSQL project (`DATABASE_URL` pooler port `6543` and `DIRECT_URL` direct port `5432`)
 
----
-
-## 5. Installation Instructions
-
-From the project root:
-
+### Installation & Database Setup
 ```bash
 npm run install:all
 ```
 
-Or install each workspace individually:
-
+Generate the Prisma client and seed the demo match and fictional player rosters:
 ```bash
-npm install
-npm --prefix server install
-npm --prefix client install
+npm --prefix server run prisma:generate
+npm --prefix server run prisma:seed
 ```
 
----
-
-## 6. Supabase Project Setup
-
-1. Create a new project in [Supabase](https://supabase.com/).
-2. Navigate to **Project Settings → Database**.
-3. Copy two PostgreSQL connection strings:
-   - **Connection Pooler (Transaction mode, port `6543`)** → use as `DATABASE_URL` (append `?pgbouncer=true` if required by your connection string).
-   - **Direct Connection (port `5432`)** → use as `DIRECT_URL` (used by Prisma for schema migrations).
-4. **Do not** use Supabase Auth or Supabase Realtime—Krikbuzz Live uses Supabase strictly as its managed PostgreSQL database via Prisma ORM.
-
----
-
-## 7. Environment Variable Configuration
-
-Copy `.env.example` to `.env` at the project root (or inside `server/`):
-
+### Running Locally
 ```bash
-cp .env.example .env
-```
-
-Fill in the values:
-
-```env
-PORT=5000
-NODE_ENV=development
-CLIENT_URL=http://localhost:5173
-ENABLE_DEMO_SIMULATOR=false
-
-DATABASE_URL=
-DIRECT_URL=
-
-VITE_API_URL=http://localhost:5000/api
-```
-
-> **Production Note (Render):** Set `ENABLE_DEMO_SIMULATOR=true` on the Render backend service so only production runs the demo match simulator against Supabase. Leave `ENABLE_DEMO_SIMULATOR=false` (or unset) locally so local development cannot overwrite production's simulator fencing epoch.
-
-> **Security Note:** Never commit `.env` files to version control, and never expose database credentials using `VITE_` variables.
-
----
-
-## 8. How to Run Frontend and Backend
-
-### Run both concurrently (recommended)
-```bash
+# Run backend (http://localhost:5000) and frontend (http://localhost:5173) concurrently
 npm run dev
 ```
 
-### Run individually
+Or run individually:
 ```bash
-# Frontend only (http://localhost:5173)
-npm run client
-
-# Backend only (http://localhost:5000)
 npm run server
+npm run client
 ```
 
 ---
 
-## 9. Health Endpoint Testing
+## 4. Required Environment Variables
 
-Verify the Express backend is running:
+Copy `.env.example` to `.env` at the repository root (or `server/.env` / `client/.env`) and populate the values. Never commit `.env` files or expose backend secrets with a `VITE_` prefix.
+
+### Backend (`server/` / root `.env`)
+- **Server & Auth:** `PORT`, `NODE_ENV`, `CLIENT_URL`, `JWT_SECRET`, `JWT_EXPIRES_IN`
+- **Database:** `DATABASE_URL` (Supabase pooler), `DIRECT_URL` (Supabase direct connection for Prisma)
+- **Simulator:** `ENABLE_DEMO_SIMULATOR` (`false` locally when sharing Supabase with production; `true` on the Render production backend)
+- **AI Providers:** `GROQ_API_KEY`, `GROQ_MODEL`, `GROQ_TIMEOUT_MS`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_TIMEOUT_MS`, `GEMINI_MODERATION_TIMEOUT_MS`, `GEMINI_RETRY_MAX`, `ASK_HISTORY_MAX_TURNS`
+- **OpenCricket (optional):** `CRICKET_API_KEY`, `CRICKET_API_BASE_URL`, `CRICKET_API_PLAN`, `CRICKET_API_TIMEOUT_MS`
+- **Redis Scaling (optional):** `REDIS_URL`, `REDIS_CHANNEL_PREFIX`, `SIMULATOR_LOCK_TTL_MS`
+- **Web Push (optional):** `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`
+
+### Frontend (`client/.env` / Vercel)
+- `VITE_API_URL` (e.g., `http://localhost:5000/api` locally; Render `/api` URL in production)
+- `VITE_WS_URL` (optional; derived from `VITE_API_URL` if unset, or set explicitly to `ws://localhost:5000` / `wss://<render-host>`)
+
+See [.env.example](.env.example) for the full variable list and defaults.
+
+---
+
+## 5. Test Login Instructions
+
+`server/prisma/seed.js` seeds only the `demo` match and fictional team rosters—no default user accounts or passwords are pre-seeded in the database.
+
+To test authenticated features locally or in production:
+1. Open `/signup` (or call `POST /api/auth/signup` with `{ "name": "...", "email": "...", "password": "..." }`) to create a `USER` account.
+2. Sign in at `/login` (or `POST /api/auth/login`) to receive a JWT and access `/match/demo`, predictions submission, chat, and Ask the Match.
+
+---
+
+## 6. AI Usage Log
+
+| Feature | Primary Provider | Fallback Provider | Behavior & Grounding |
+| --- | --- | --- | --- |
+| **Ask the Match** (`POST /api/matches/:id/ask`, `/ask/stream`) | Groq (`openai/gpt-oss-120b`) | Gemini (`gemini-flash-lite-latest`) | Uses tool calling (`get_demo_live_match_state`, `get_demo_team_roster`, `get_user_match_predictions`, `get_match_prediction_leaderboard`, and OpenCricket tools) with per-turn tool deduplication. Refuses speculative future predictions or unavailable data. |
+| **Ball-by-Ball AI Commentary** | Groq | Gemini | Runs asynchronously after a ball is persisted; bounded retries with DB-level `ballId` uniqueness. Never blocks score broadcasts. |
+| **AI Innings Summary** | Groq | Gemini | Generates 3 grounded highlights when an innings completes (`InningsSummary`), deduplicated per `(matchId, cycleNumber, innings)`. |
+| **Chat Moderation** | Configured AI moderation (`moderation.service.js`) | Fail-safe handling on timeout | Runs synchronously before persisting chat messages; rejects abusive content with HTTP `422`. |
+
+Fallback to Gemini triggers **only** on retryable provider failures (`429`, `502`, `503`, `504`, `AI_TIMEOUT`, `AI_RATE_LIMITED`, `AI_UPSTREAM_ERROR`, `AI_UNAVAILABLE`, `GROQ_NOT_CONFIGURED`).
+
+---
+
+## 7. Test & Build Commands
+
+The project uses Node's built-in test runner (`node --test`) and Vite for production builds:
 
 ```bash
-curl http://localhost:5000/api/health
+# Backend tests (run individual suites sequentially)
+node --test server/tests/simulator_enable_flag.test.js
+node --test server/tests/phase3_2.test.js
+node --test server/tests/phase3_4.test.js
+node --test server/tests/phase3_5.test.js
+
+# Frontend tests
+node --test client/tests/predictions_ws.test.js
+node --test client/tests/navigation_predictions_cleanup.test.js
+
+# Production frontend build & Prisma schema validation
+npm --prefix client run build
+npm --prefix server run prisma:validate
 ```
-
-Expected response (`200 OK`):
-
-```json
-{
-  "status": "ok"
-}
-```
-
-You can also visit `http://localhost:5173/match/demo` in the browser to verify frontend-to-backend communication via the built-in health check panel.
-
----
-
-## 10. Current Phase 1 Limitations
-
-- **Authentication** (`/login`, `/signup`) displays UI placeholders only; JWT and password hashing are not yet implemented.
-- **Match Centre** (`/match/demo`) is a development placeholder; live scoreboards and demo match preview use static data.
-- **Database migrations** have not been executed yet; `schema.prisma` contains the initial model skeletons awaiting valid Supabase credentials.
-- **Future API routes** (`/api/auth`, `/api/matches`, predictions, leaderboard, chat, AI assistant) are documented in `server/src/routes/index.js` but not yet implemented.
-
----
-
-## 11. Planned Development Phases
-
-1. **Phase 2:** User authentication (JWT with `jsonwebtoken`, password hashing with `bcryptjs`, role management) & Supabase Prisma migrations.
-2. **Phase 3:** Match management, live scoreboard, ball-by-ball commentary, and real-time WebSocket updates (`ws`).
-3. **Phase 4:** Community predictions, fan leaderboard, and live fan chat.
-4. **Phase 5:** AI-generated commentary and "Ask the Match" assistant powered by the Gemini API, plus Redis Pub/Sub scaling.
