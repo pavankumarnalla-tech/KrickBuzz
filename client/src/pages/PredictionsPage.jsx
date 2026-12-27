@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Radio, RefreshCw, WifiOff } from 'lucide-react';
 import Button from '../components/ui/Button';
 import Loading from '../components/common/Loading';
@@ -54,6 +54,7 @@ export default function PredictionsPage() {
   const [leaderboard, setLeaderboard] = useState([]);
   const [lbLoading, setLbLoading] = useState(false);
   const [lbError, setLbError] = useState('');
+  const reconnectSyncRef = useRef(null);
 
   const loadPredictionsAndLeaderboard = useCallback(async () => {
     setLbLoading(true);
@@ -135,13 +136,48 @@ export default function PredictionsPage() {
     [loadPredictionsAndLeaderboard]
   );
 
+  const handleReconnectSync = useCallback(async () => {
+    if (reconnectSyncRef.current) {
+      return reconnectSyncRef.current;
+    }
+
+    const syncPromise = (async () => {
+      try {
+        const [data] = await Promise.all([
+          fetchMatchSnapshot('demo'),
+          loadPredictionsAndLeaderboard(),
+        ]);
+        if (data?.match) {
+          setMatch(data.match);
+        }
+        if (data?.scoreboard) {
+          setScoreboard((prev) =>
+            prev && (prev.lastSeq ?? 0) > (data.scoreboard?.lastSeq ?? 0)
+              ? prev
+              : data.scoreboard
+          );
+        }
+        if (Array.isArray(data?.balls)) {
+          setBalls((prev) => mergeBallsDeduplicated(prev, data.balls));
+        }
+      } catch {
+        // Non-blocking reconnect sync; active WebSocket remains open
+      } finally {
+        reconnectSyncRef.current = null;
+      }
+    })();
+
+    reconnectSyncRef.current = syncPromise;
+    return syncPromise;
+  }, [loadPredictionsAndLeaderboard]);
+
   const { connectionStatus } = useMatchWebSocket({
     matchId: match?.id || '',
     token,
     initialSeq: scoreboard?.lastSeq ?? 0,
     enabled: Boolean(match && token && !loading && !error),
     onBall: handleIncomingBall,
-    onReconnect: loadPageData,
+    onReconnect: handleReconnectSync,
   });
 
   const showGuestLiveNotice = !authLoading && !isAuthenticated;

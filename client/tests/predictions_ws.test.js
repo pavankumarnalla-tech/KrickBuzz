@@ -13,3 +13,21 @@ test('PredictionsPage forwards auth token to useMatchWebSocket, refreshes on 6th
   assert.match(page, /Sign in for live updates/);
   assert.match(wsHook, /new WebSocket\(wsUrl,\s*\['krikbuzz-ws',\s*token\]\)/);
 });
+
+test('PredictionsPage handleReconnectSync avoids loading=true, guards stale snapshots, and prevents overlapping syncs', () => {
+  const page = readFileSync(new URL('../src/pages/PredictionsPage.jsx', import.meta.url), 'utf8');
+
+  assert.match(page, /onReconnect:\s*handleReconnectSync/);
+  assert.equal(/onReconnect:\s*loadPageData/.test(page), false);
+  assert.match(page, /reconnectSyncRef\.current/);
+  assert.match(
+    page,
+    /\(prev\.lastSeq\s*\?\?\s*0\)\s*>\s*\(data\.scoreboard\?\.lastSeq\s*\?\?\s*0\)\s*\?\s*prev\s*:\s*data\.scoreboard/
+  );
+  assert.match(page, /loadPredictionsAndLeaderboard\(\)/);
+
+  // Extract handleReconnectSync body and confirm it never calls setLoading(true)
+  const match = page.match(/const handleReconnectSync = useCallback\(([\s\S]*?)\},\s*\[loadPredictionsAndLeaderboard\]\);/);
+  assert.ok(match, 'handleReconnectSync callback must exist');
+  assert.equal(/setLoading\(/.test(match[1]), false);
+});
