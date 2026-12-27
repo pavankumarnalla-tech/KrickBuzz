@@ -23,6 +23,14 @@ export function useMatchWebSocket({
   const [connectionStatus, setConnectionStatus] = useState(
     enabled ? 'RECONNECTING' : 'DISCONNECTED'
   );
+  const [wsDiagnostics, setWsDiagnostics] = useState({
+    wsUrl: '',
+    lastEvent: 'init',
+    lastCloseCode: null,
+    lastCloseReason: '',
+    lastError: '',
+    attemptCount: 0,
+  });
 
   const lastSeqRef = useRef(initialSeq);
   const onBallRef = useRef(onBall);
@@ -60,7 +68,19 @@ export function useMatchWebSocket({
 
   useEffect(() => {
     if (!enabled || !matchId || !token) {
+      const reason = !enabled ? 'disabled' : !matchId ? 'missing_matchId' : 'missing_token';
+      console.info('[WS] skipped', {
+        matchId: matchId || null,
+        enabled: Boolean(enabled),
+        hasToken: Boolean(token),
+        reason,
+      });
       setConnectionStatus('DISCONNECTED');
+      setWsDiagnostics((prev) => ({
+        ...prev,
+        lastEvent: 'skipped',
+        lastError: reason,
+      }));
       return undefined;
     }
 
@@ -74,8 +94,35 @@ export function useMatchWebSocket({
       const wsBase = resolveWsBaseUrl();
       const wsUrl = `${wsBase}/ws?matchId=${encodeURIComponent(matchId)}&since=${lastSeqRef.current}`;
 
+      console.info('[WS] connecting', {
+        wsUrl,
+        matchId,
+        hasToken: Boolean(token),
+        attempt: retryCountRef.current + 1,
+      });
       setConnectionStatus('RECONNECTING');
-      socket = new WebSocket(wsUrl, ['krikbuzz-ws', token]);
+      setWsDiagnostics((prev) => ({
+        ...prev,
+        wsUrl,
+        lastEvent: 'connecting',
+        lastError: '',
+        attemptCount: prev.attemptCount + 1,
+      }));
+
+      try {
+        socket = new WebSocket(wsUrl, ['krikbuzz-ws', token]);
+      } catch (err) {
+        const message = err?.message || 'WebSocket constructor failed';
+        console.error('[WS] constructor error', { wsUrl, message });
+        setConnectionStatus('DISCONNECTED');
+        setWsDiagnostics((prev) => ({
+          ...prev,
+          wsUrl,
+          lastEvent: 'constructor_error',
+          lastError: message,
+        }));
+        return;
+      }
 
       socket.onopen = () => {
         if (isUnmounted) {
@@ -84,7 +131,16 @@ export function useMatchWebSocket({
         }
         const wasReconnect = retryCountRef.current > 0;
         retryCountRef.current = 0;
+        console.info('[WS] open', { wsUrl, protocol: socket.protocol || '' });
         setConnectionStatus('LIVE');
+        setWsDiagnostics((prev) => ({
+          ...prev,
+          wsUrl,
+          lastEvent: 'open',
+          lastCloseCode: null,
+          lastCloseReason: '',
+          lastError: '',
+        }));
         if (wasReconnect) {
           onReconnectRef.current?.();
         }
@@ -112,10 +168,30 @@ export function useMatchWebSocket({
       };
 
       socket.onerror = () => {
+        console.error('[WS] error', { wsUrl, readyState: socket?.readyState });
+        setWsDiagnostics((prev) => ({
+          ...prev,
+          wsUrl,
+          lastEvent: 'error',
+          lastError: 'WebSocket error event',
+        }));
         // Error is followed by onclose which handles reconnection
       };
 
-      socket.onclose = () => {
+      socket.onclose = (event) => {
+        console.warn('[WS] close', {
+          wsUrl,
+          code: event?.code ?? null,
+          reason: event?.reason || '',
+          wasClean: Boolean(event?.wasClean),
+        });
+        setWsDiagnostics((prev) => ({
+          ...prev,
+          wsUrl,
+          lastEvent: 'close',
+          lastCloseCode: event?.code ?? null,
+          lastCloseReason: event?.reason || '',
+        }));
         if (isUnmounted) {
           setConnectionStatus('DISCONNECTED');
           return;
@@ -145,5 +221,5 @@ export function useMatchWebSocket({
     };
   }, [matchId, enabled, token]);
 
-  return { connectionStatus };
+  return { connectionStatus, wsDiagnostics };
 }

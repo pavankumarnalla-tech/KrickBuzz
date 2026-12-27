@@ -20,19 +20,19 @@ import {
 
 const STATUS_BADGE = {
   LIVE: {
-    label: 'LIVE',
+    label: 'WS: CONNECTED',
     classes: 'border-emerald-700/60 bg-emerald-950/80 text-emerald-400',
     dot: 'bg-emerald-400 animate-pulse',
     Icon: Radio,
   },
   RECONNECTING: {
-    label: 'RECONNECTING',
+    label: 'WS: RECONNECTING',
     classes: 'border-amber-700/60 bg-amber-950/60 text-amber-300',
     dot: 'bg-amber-400 animate-pulse',
     Icon: RefreshCw,
   },
   DISCONNECTED: {
-    label: 'DISCONNECTED',
+    label: 'WS: DISCONNECTED',
     classes: 'border-red-800/60 bg-red-950/50 text-red-300',
     dot: 'bg-red-400',
     Icon: WifiOff,
@@ -171,7 +171,8 @@ export default function PredictionsPage() {
     return syncPromise;
   }, [loadPredictionsAndLeaderboard]);
 
-  const { connectionStatus } = useMatchWebSocket({
+  const wsEnabled = Boolean(match && token && !loading && !error);
+  const { connectionStatus, wsDiagnostics } = useMatchWebSocket({
     matchId: match?.id || '',
     token,
     initialSeq: scoreboard?.lastSeq ?? 0,
@@ -219,6 +220,13 @@ export default function PredictionsPage() {
         </h1>
         <p className="mt-1 text-sm text-zinc-400">
           Predict total runs for upcoming overs (0–5, 6–10, 11+) and track live standings.
+        </p>
+        <p className="mt-2 text-xs font-mono text-zinc-400 break-all">
+          WS Diag: status={connectionStatus} • enabled={String(wsEnabled)} • token=
+          {token ? 'present' : 'missing'} • event={wsDiagnostics.lastEvent} • target=
+          {wsDiagnostics.wsUrl || 'none'}
+          {wsDiagnostics.lastCloseCode !== null ? ` • close=${wsDiagnostics.lastCloseCode}` : ''}
+          {wsDiagnostics.lastError ? ` • err=${wsDiagnostics.lastError}` : ''}
         </p>
       </div>
 
